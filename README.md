@@ -23,7 +23,7 @@
 ### 从 Orca 安装
 
 ```bash
-orca plugin install https://github.com/wsiscool/orca-f50pro --path plugin
+orca plugin install https://github.com/wsiscool/orca-f50pro
 ```
 
 或通过本地开发目录加载：

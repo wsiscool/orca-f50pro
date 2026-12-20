@@ -1,6 +1,5 @@
 node_modules/
-/dist/
-/panel/
+/plugin/
 .orca/
 *.log
 .DS_Store
