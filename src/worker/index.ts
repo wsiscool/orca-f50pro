@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 import '../protocol.ts'
 import {
@@ -32,8 +33,31 @@ import {
 } from './scheduler.ts'
 
 const STATUS_BAR_ID = 'f50-status'
-const PLUGIN_KEY = 'wsiscool.f50-pro-monitor'
+const PLUGIN_ID = 'f50-pro-monitor'
+const DEFAULT_PLUGIN_KEY = `wsiscool.${PLUGIN_ID}`
 const MONITOR_PANEL_ID = 'f50-monitor-panel'
+
+let cachedOpenTarget: { cliPath: string; pluginKey: string } | null = null
+
+function inferPluginKeysFromRuntime(): string[] {
+  const keys: string[] = []
+  try {
+    const workerPath = fileURLToPath(import.meta.url)
+    const suffix = `.${PLUGIN_ID}`
+    const segments = workerPath.split(sep)
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const seg = segments[i]
+      if (seg && seg.endsWith(suffix) && seg.length > suffix.length) {
+        keys.push(seg)
+        break
+      }
+    }
+  } catch {
+    // Ignore URL parsing issues
+  }
+  keys.push(DEFAULT_PLUGIN_KEY)
+  return [...new Set(keys)]
+}
 
 function resolveOrcaCliCandidates(): string[] {
   const candidates: string[] = []
@@ -55,11 +79,11 @@ function resolveOrcaCliCandidates(): string[] {
   return [...new Set(candidates)]
 }
 
-function runOrcaOpenPanel(cliPath: string): Promise<boolean> {
+function runOrcaOpenPanel(cliPath: string, pluginKey: string): Promise<boolean> {
   return new Promise((resolve) => {
     execFile(
       cliPath,
-      ['plugin', 'open', PLUGIN_KEY, '--panel', MONITOR_PANEL_ID, '--json'],
+      ['plugin', 'open', pluginKey, '--panel', MONITOR_PANEL_ID, '--json'],
       { timeout: 5000, windowsHide: true },
       (err, stdout) => {
         if (err) {
@@ -77,9 +101,63 @@ function runOrcaOpenPanel(cliPath: string): Promise<boolean> {
   })
 }
 
+function discoverPluginKeyFromCli(cliPath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      cliPath,
+      ['plugin', 'list', '--json'],
+      { timeout: 5000, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolve(null)
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout) as {
+            ok?: boolean
+            result?: { plugins?: Array<{ pluginKey?: string; panels?: Array<{ id?: string }> }> }
+          }
+          const plugins = parsed.result?.plugins ?? []
+          const matched = plugins.find(
+            (p) =>
+              typeof p.pluginKey === 'string' &&
+              (p.pluginKey.endsWith(`.${PLUGIN_ID}`) ||
+                p.panels?.some((panel) => panel.id === MONITOR_PANEL_ID))
+          )
+          resolve(matched?.pluginKey ?? null)
+        } catch {
+          resolve(null)
+        }
+      }
+    )
+  })
+}
+
 async function openMonitorPanel(): Promise<boolean> {
-  for (const cliPath of resolveOrcaCliCandidates()) {
-    if (await runOrcaOpenPanel(cliPath)) return true
+  if (cachedOpenTarget) {
+    if (await runOrcaOpenPanel(cachedOpenTarget.cliPath, cachedOpenTarget.pluginKey)) {
+      return true
+    }
+    cachedOpenTarget = null
+  }
+
+  const cliCandidates = resolveOrcaCliCandidates()
+  const keyCandidates = inferPluginKeysFromRuntime()
+
+  for (const cliPath of cliCandidates) {
+    for (const pluginKey of keyCandidates) {
+      if (await runOrcaOpenPanel(cliPath, pluginKey)) {
+        cachedOpenTarget = { cliPath, pluginKey }
+        return true
+      }
+    }
+    const discoveredKey = await discoverPluginKeyFromCli(cliPath)
+    if (discoveredKey && !keyCandidates.includes(discoveredKey)) {
+      if (await runOrcaOpenPanel(cliPath, discoveredKey)) {
+        cachedOpenTarget = { cliPath, pluginKey: discoveredKey }
+        return true
+      }
+    }
   }
   return false
 }

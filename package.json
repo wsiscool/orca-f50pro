@@ -1,6 +1,6 @@
 {
   "name": "orca-f50pro",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "原生简体中文中兴 F50 Pro (MU3353) Orca 随身 Wi-Fi 状态监控插件：免登录低功耗采集、无尘车间弱网/高温/假在线告警与纯 SVG 趋势面板",
