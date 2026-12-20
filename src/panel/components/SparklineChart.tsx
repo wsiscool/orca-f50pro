@@ -13,15 +13,14 @@ export interface SparklineChartProps {
   threshold: number
   thresholdLabel: string
   strokeColor: string
-  /** Optional minimum y-axis span so flat lines look calm and readable */
   minSpan?: number
 }
 
-const VIEW_W = 260
-const VIEW_H = 76
-const PAD_X = 6
+const VIEW_W = 280
+const VIEW_H = 68
+const PAD_X = 4
 const PAD_TOP = 8
-const PAD_BOTTOM = 10
+const PAD_BOTTOM = 8
 
 export function SparklineChart(props: SparklineChartProps): JSX.Element {
   const valid = props.points.filter(
@@ -30,12 +29,12 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
 
   if (valid.length < 2) {
     return (
-      <div class="f50-chart-card">
+      <div class="f50-trend-section">
         <div class="f50-chart-head">
           <span>{props.title}</span>
           <span class="num">阈值 {props.thresholdLabel}</span>
         </div>
-        <div class="f50-chart-empty">等待采集足够样本后绘制趋势（需 ≥ 2 点）</div>
+        <div class="f50-chart-empty">等待采集 ≥ 2 个样本后显示曲线</div>
       </div>
     )
   }
@@ -56,7 +55,7 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
     domainMin = mid - minSpan / 2
     domainMax = mid + minSpan / 2
   }
-  const padY = (domainMax - domainMin) * 0.12
+  const padY = (domainMax - domainMin) * 0.14
   domainMin -= padY
   domainMax += padY
 
@@ -74,7 +73,7 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
   const gradId = `f50-grad-${props.id}`
 
   return (
-    <div class="f50-chart-card">
+    <div class="f50-trend-section">
       <div class="f50-chart-head">
         <span>{props.title}</span>
         <div class="f50-chart-stats num">
@@ -92,7 +91,7 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color={props.strokeColor} stop-opacity="0.24" />
+            <stop offset="0%" stop-color={props.strokeColor} stop-opacity="0.22" />
             <stop offset="100%" stop-color={props.strokeColor} stop-opacity="0.01" />
           </linearGradient>
         </defs>
@@ -103,7 +102,7 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
           x2={VIEW_W - PAD_X}
           y2={thresholdY.toFixed(1)}
           stroke="var(--f50-warning)"
-          stroke-opacity="0.65"
+          stroke-opacity="0.55"
           stroke-width="1"
           stroke-dasharray="3 3"
         />

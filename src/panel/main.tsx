@@ -11,6 +11,13 @@ function formatTime(ts: number | null): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
+function formatRoamLabel(raw: string): string {
+  const norm = raw.trim().toLowerCase()
+  if (!norm || norm === 'home') return '本地'
+  if (norm === 'roam' || norm === 'roaming') return '漫游'
+  return raw.trim()
+}
+
 function getSignalQuality(snap: DeviceSnapshot): { label: string; level: 'ok' | 'warn' | 'err' } {
   if (snap.rsrpDbm !== null) {
     if (snap.rsrpDbm >= -85) return { label: '极佳', level: 'ok' }
@@ -26,74 +33,38 @@ function getSignalQuality(snap: DeviceSnapshot): { label: string; level: 'ok' | 
   return { label: '未知', level: 'warn' }
 }
 
-function getTempMeta(tempC: number | null, maxTempC: number): {
-  label: string
-  level: 'ok' | 'warn' | 'err'
-  pct: number
-} {
-  if (tempC === null) return { label: '未知', level: 'warn', pct: 0 }
-  const pct = Math.max(8, Math.min(100, Math.round(((tempC - 20) / 45) * 100)))
-  if (tempC >= maxTempC) return { label: '偏高', level: 'err', pct }
-  if (tempC >= maxTempC - 5) return { label: '温热', level: 'warn', pct }
-  return { label: '正常', level: 'ok', pct }
+function getTempLevel(tempC: number | null, maxTempC: number): 'ok' | 'warn' | 'err' {
+  if (tempC === null) return 'warn'
+  if (tempC >= maxTempC) return 'err'
+  if (tempC >= maxTempC - 5) return 'warn'
+  return 'ok'
 }
 
 function getInternetMeta(snap: DeviceSnapshot): {
   value: string
-  badge: string
+  hint: string
   level: 'ok' | 'warn' | 'err'
-  sub: string
 } {
   if (snap.pppStatus === 'disconnected') {
-    return { value: '未拨号', badge: '断网', level: 'err', sub: `PPP: ${snap.pppStatusRaw || 'disconnected'}` }
+    return { value: '未拨号', hint: '蜂窝断开', level: 'err' }
   }
   if (snap.pppStatus === 'connecting') {
-    return { value: '拨号中', badge: '连接中', level: 'warn', sub: `PPP: ${snap.pppStatusRaw || 'connecting'}` }
+    return { value: '拨号中', hint: '连接中', level: 'warn' }
   }
   if (snap.pppStatus === 'unknown') {
-    return { value: '未知', badge: '未知', level: 'warn', sub: `PPP: ${snap.pppStatusRaw || 'unknown'}` }
+    return { value: '未知', hint: '状态未知', level: 'warn' }
   }
   if (snap.internetReachable === true) {
     return {
-      value: snap.probeLatencyMs !== null ? `${snap.probeLatencyMs} ms` : '连通',
-      badge: '正常',
-      level: 'ok',
-      sub: 'HTTP 204 真实往返正常'
+      value: snap.probeLatencyMs !== null ? `${snap.probeLatencyMs} ms` : '正常',
+      hint: '204 正常',
+      level: 'ok'
     }
   }
   if (snap.internetReachable === false) {
-    return {
-      value: '无响应',
-      badge: '疑似假在线',
-      level: 'err',
-      sub: snap.probeError || '外网 204 探活失败'
-    }
+    return { value: '无响应', hint: '疑似假在线', level: 'err' }
   }
-  return { value: '--', badge: '待探活', level: 'warn', sub: '等待下一次探活' }
-}
-
-function formatRoamLabel(raw: string): string {
-  const norm = raw.trim().toLowerCase()
-  if (!norm) return '本地'
-  if (norm === 'home') return '本地'
-  if (norm === 'roam' || norm === 'roaming') return '漫游'
-  return raw.trim()
-}
-
-function formatNetworkSubLabel(snap: DeviceSnapshot): string {
-  const roam = formatRoamLabel(snap.roamStatus)
-  switch (snap.networkGen) {
-    case '5G SA':
-      return `${roam} · 5G 独立组网`
-    case '5G NSA':
-      return `${roam} · 5G 非独立组网`
-    case '4G':
-      return `${roam} · 4G LTE`
-    case 'NO_SERVICE':
-      return `${roam} · 无蜂窝服务`
-    default:
-      return roam
-  }
+  return { value: '--', hint: '待探活', level: 'warn' }
 }
 
 function formatSafeErrorCategory(code: string | null): string {
@@ -113,20 +84,19 @@ function buildDiagnosticSummary(state: MonitorStatePayload): string {
   const snap = state.snapshot
   const lines = [
     `[F50 Pro 诊断摘要] ${formatTime(Date.now())}`,
-    `运行模式: ${state.mode === 'online' ? '在线监控' : state.mode === 'paused' ? '已暂停' : '离线退避'}`
+    `运行模式: ${state.mode === 'online' ? '在线监控' : state.mode === 'paused' ? '已暂停' : '已离线'}`
   ]
-  if (snap) {
+  if (snap && state.mode === 'online') {
     lines.push(
       `设备型号: ${snap.modelName} (${snap.firmwareVersion || 'unknown'})`,
       `网络制式: ${snap.providerLabel} · ${snap.networkGen} (${formatRoamLabel(snap.roamStatus)})`,
       `信号强度: ${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
       `机身温度: ${snap.tempC !== null ? `${snap.tempC}°C` : '--'}`,
       `蜂窝拨号: ${snap.pppStatus}`,
-      `外网探活: ${snap.internetReachable === true ? `正常 (${snap.probeLatencyMs ?? '--'}ms)` : snap.internetReachable === false ? `失败 (${formatSafeErrorCategory(snap.probeErrorCode)})` : '未探测'}`,
-      `最后成功: ${formatTime(state.lastSuccessAt)}${state.mode === 'offline' ? '（当前处于离线缓存态）' : ''}`
+      `外网探活: ${snap.internetReachable === true ? `正常 (${snap.probeLatencyMs ?? '--'}ms)` : snap.internetReachable === false ? `失败 (${formatSafeErrorCategory(snap.probeErrorCode)})` : '未探测'}`
     )
   } else {
-    lines.push(`设备状态: 未获取快照 (${formatSafeErrorCategory(state.lastErrorCode)})`)
+    lines.push(`设备状态: ${state.mode === 'paused' ? '监控已暂停' : `未连接 (${formatSafeErrorCategory(state.lastErrorCode)})`}`)
   }
   if (state.activeAlerts.length > 0 && state.mode === 'online') {
     lines.push(`活跃告警: ${state.activeAlerts.map((a) => a.title).join(' | ')}`)
@@ -143,7 +113,7 @@ async function copyTextWithFallback(text: string): Promise<'clipboard' | 'execCo
       await navigator.clipboard.writeText(text)
       return 'clipboard'
     } catch {
-      // Fall through to execCommand fallback
+      // Fall through
     }
   }
   try {
@@ -158,14 +128,14 @@ async function copyTextWithFallback(text: string): Promise<'clipboard' | 'execCo
     document.body.removeChild(el)
     if (ok) return 'execCommand'
   } catch {
-    // Fall through to manual selectable box
+    // Fall through
   }
   return 'manual'
 }
 
 function SignalBars({ count, level }: { count: number | null; level: 'ok' | 'warn' | 'err' }): JSX.Element {
   const active = count ?? 0
-  const heights = [4, 7, 10, 13, 16]
+  const heights = [5, 8, 11, 14, 17]
   return (
     <div class="f50-bars" aria-label={`信号 ${count ?? 0} 格`}>
       {heights.map((h, i) => (
@@ -195,7 +165,7 @@ function App(): JSX.Element {
     noticeTimerRef.current = window.setTimeout(() => {
       setNotice(null)
       noticeTimerRef.current = null
-    }, 3500)
+    }, 3200)
   }
 
   const fetchState = async () => {
@@ -246,11 +216,9 @@ function App(): JSX.Element {
       if (res.throttled) {
         showNotice(
           res.retryAfterSec > 0
-            ? `距离上次采集不足 10 秒，已沿用最新快照（约 ${res.retryAfterSec}s 后可刷新）`
-            : '监控已暂停，请先恢复监控'
+            ? `刷新过快，请 ${res.retryAfterSec}s 后重试`
+            : '监控已暂停，请先恢复'
         )
-      } else {
-        showNotice('已刷新最新设备状态')
       }
     } catch (err) {
       showNotice(`刷新失败：${err instanceof Error ? err.message : String(err)}`)
@@ -264,9 +232,8 @@ function App(): JSX.Element {
     try {
       const next = await orca.plugin.request('panel.togglePause')
       setState(next)
-      showNotice(next.mode === 'paused' ? '已暂停后台轮询' : '已恢复后台监控')
     } catch (err) {
-      showNotice(`切换状态失败：${err instanceof Error ? err.message : String(err)}`)
+      showNotice(`操作失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusy(false)
     }
@@ -278,47 +245,53 @@ function App(): JSX.Element {
     const method = await copyTextWithFallback(summary)
     if (method === 'manual') {
       setFallbackCopyText(summary)
-      showNotice('当前环境限制剪贴板写入，已展开只读诊断框，请按 Ctrl+C 复制')
+      showNotice('当前环境限制剪贴板，请按 Ctrl+C 复制下方摘要')
     } else {
       setFallbackCopyText(null)
-      showNotice('已复制脱敏诊断摘要到剪贴板')
+      showNotice('已复制诊断摘要')
     }
   }
 
   const snap = state?.snapshot ?? null
   const mode = state?.mode ?? 'offline'
-  const pillLabel =
+  const isOffline = mode === 'offline'
+  const showLiveMetrics = mode === 'online' && snap !== null
+
+  const statusTone =
+    mode === 'paused'
+      ? ''
+      : isOffline
+        ? 'tone-danger'
+        : !snap
+          ? ''
+          : `tone-${state?.healthTone ?? 'neutral'}`
+
+  const statusText =
     mode === 'paused'
       ? '已暂停'
-      : mode === 'offline' || !snap
-        ? '离线退避'
-        : state?.primaryAlert
-          ? state.primaryAlert.severity === 'danger'
-            ? '严重告警'
-            : '注意告警'
-          : '在线正常'
-  const pillToneClass =
-    mode === 'paused' || mode === 'offline' || !snap
-      ? ''
-      : `tone-${state?.healthTone ?? 'neutral'}`
+      : isOffline
+        ? '已离线'
+        : !snap
+          ? '连接中'
+          : state?.primaryAlert
+            ? state.primaryAlert.title
+            : '在线'
 
   const sigQuality = snap ? getSignalQuality(snap) : null
-  const tempMeta = snap && state ? getTempMeta(snap.tempC, state.settings.maxTempC) : null
+  const tempLevel = snap && state ? getTempLevel(snap.tempC, state.settings.maxTempC) : 'ok'
   const netMeta = snap ? getInternetMeta(snap) : null
 
   return (
     <div class="f50-root">
       <header class="f50-header">
-        <div class="f50-title-group">
-          <h1 class="f50-title">F50 Pro 监控</h1>
-          <span class={`f50-pill ${pillToneClass}`}>
-            <span class="f50-pill-dot" />
-            {pillLabel}
-          </span>
+        <div class="f50-brand">
+          <span class={`f50-status-dot ${statusTone}`} />
+          <h1 class="f50-title">F50 Pro</h1>
+          <span class={`f50-status-text ${statusTone}`}>{statusText}</span>
         </div>
         <div class="f50-actions">
           <button
-            class="f50-btn primary"
+            class="f50-btn"
             type="button"
             disabled={busy || mode === 'paused'}
             onClick={handleRefresh}
@@ -328,9 +301,6 @@ function App(): JSX.Element {
           <button class="f50-btn" type="button" disabled={busy || !state} onClick={handleTogglePause}>
             {mode === 'paused' ? '恢复' : '暂停'}
           </button>
-          <button class="f50-btn" type="button" disabled={!state} onClick={handleCopy}>
-            复制诊断
-          </button>
         </div>
       </header>
 
@@ -339,7 +309,7 @@ function App(): JSX.Element {
       {fallbackCopyText && (
         <section class="f50-copy-fallback">
           <div class="f50-copy-fallback-head">
-            <span>脱敏诊断摘要（已全选，按 Ctrl+C 复制）</span>
+            <span>诊断摘要（按 Ctrl+C 复制）</span>
             <button class="f50-btn" type="button" onClick={() => setFallbackCopyText(null)}>
               关闭
             </button>
@@ -365,101 +335,86 @@ function App(): JSX.Element {
         </section>
       )}
 
-      {state && mode === 'offline' && snap && (
-        <section class="f50-alerts" aria-label="离线缓存提示">
-          <div class="f50-alert-card sev-warning">
-            <div class="f50-alert-title">设备已离线，当前展示历史缓存数据</div>
-            <div class="f50-alert-detail">
-              最后成功采集：{formatTime(state.lastSuccessAt)} · 最近尝试：{formatTime(state.lastAttemptAt)}
-            </div>
-            <div class="f50-alert-advice">
-              已切换至 {state.settings.offlineBackoffSec} 秒静默退避探测，重新连入 F50 Pro 后将自动恢复。
-            </div>
+      {!showLiveMetrics ? (
+        <section class={`f50-empty${isOffline ? ' is-offline' : ''}`}>
+          <div class="f50-empty-icon" aria-hidden="true">
+            {mode === 'paused' ? '❚❚' : isOffline ? '✕' : '···'}
           </div>
-        </section>
-      )}
-
-      {!snap ? (
-        <section class="f50-empty">
           <div class="f50-empty-title">
-            {mode === 'paused' ? '监控已暂停' : '等待连接中兴 F50 Pro (MU3353)'}
+            {mode === 'paused'
+              ? '监控已暂停'
+              : isOffline
+                ? 'F50 Pro 已离线'
+                : '正在连接 F50 Pro…'}
           </div>
           <div class="f50-empty-desc">
-            {state?.lastError ?? '请确认电脑已接入 F50 Pro 随身 Wi-Fi，插件将在连入后自动恢复采集。'}
+            {mode === 'paused'
+              ? '后台轮询已暂停，可随时恢复。'
+              : isOffline
+                ? '未连接到 F50 Pro 随身 Wi-Fi，连入后自动恢复。'
+                : '正在直连 192.168.0.1…'}
           </div>
+          {isOffline && (
+            <div class="f50-empty-action">
+              <button class="f50-btn solid" type="button" disabled={busy} onClick={handleRefresh}>
+                立即重试
+              </button>
+            </div>
+          )}
         </section>
       ) : (
         <>
-          <section class="f50-kpi-grid" aria-label="核心遥测指标">
-            <div class="f50-card">
-              <div class="f50-card-head">
-                <span>蜂窝信号</span>
-                {sigQuality && <span class={`f50-badge ${sigQuality.level}`}>{sigQuality.label}</span>}
+          <section class="f50-panel-card" aria-label="实时状态概览">
+            <div class="f50-hero">
+              <div class="f50-hero-left">
+                <div class="f50-hero-network">
+                  {snap.providerLabel} · {snap.networkGen}
+                </div>
+                <div class="f50-hero-sub">
+                  {formatRoamLabel(snap.roamStatus)} · {snap.modelName}
+                </div>
               </div>
-              <div class="f50-card-value-row">
-                <div class="f50-kpi-value num">
+              <div class="f50-hero-right">
+                <div class="f50-hero-rsrp num">
                   {snap.rsrpDbm !== null ? snap.rsrpDbm : '--'}
-                  <span class="f50-kpi-unit">dBm</span>
+                  <span class="f50-hero-unit">dBm</span>
                 </div>
                 <SignalBars count={snap.signalBar} level={sigQuality?.level ?? 'warn'} />
               </div>
-              <div class="f50-card-sub">
-                信号格数：{snap.signalBar !== null ? `${snap.signalBar} / 5 格` : '--'}
-              </div>
             </div>
 
-            <div class="f50-card">
-              <div class="f50-card-head">
-                <span>机身温度</span>
-                {tempMeta && <span class={`f50-badge ${tempMeta.level}`}>{tempMeta.label}</span>}
+            <div class="f50-metrics-strip">
+              <div class="f50-metric-cell">
+                <span class="f50-metric-label">机身温度</span>
+                <span class={`f50-metric-val num ${tempLevel}`}>
+                  {snap.tempC !== null ? `${snap.tempC}°C` : '--'}
+                </span>
+                <span class="f50-metric-hint num">阈值 {state?.settings.maxTempC ?? 45}°C</span>
               </div>
-              <div class="f50-card-value-row">
-                <div class="f50-kpi-value num">
-                  {snap.tempC !== null ? snap.tempC : '--'}
-                  <span class="f50-kpi-unit">°C</span>
-                </div>
-                <span class="f50-card-sub num">阈值 {state?.settings.maxTempC ?? 45}°C</span>
-              </div>
-              <div class="f50-meter" aria-hidden="true">
-                <div
-                  class={`f50-meter-fill ${tempMeta?.level ?? 'ok'}`}
-                  style={{ width: `${tempMeta?.pct ?? 0}%` }}
-                />
-              </div>
-            </div>
 
-            <div class="f50-card">
-              <div class="f50-card-head">
-                <span>网络与运营商</span>
-                <span class="f50-badge ok">{snap.networkGen}</span>
+              <div class="f50-metric-cell">
+                <span class="f50-metric-label">信号格数</span>
+                <span class={`f50-metric-val num ${sigQuality?.level ?? ''}`}>
+                  {snap.signalBar !== null ? `${snap.signalBar} / 5` : '--'}
+                </span>
+                <span class="f50-metric-hint">{sigQuality?.label ?? '--'}</span>
               </div>
-              <div class="f50-card-value-row">
-                <div class="f50-kpi-value">{snap.providerLabel}</div>
-              </div>
-              <div class="f50-card-sub">
-                {formatNetworkSubLabel(snap)}
-              </div>
-            </div>
 
-            <div class="f50-card">
-              <div class="f50-card-head">
-                <span>外网连通</span>
-                {netMeta && <span class={`f50-badge ${netMeta.level}`}>{netMeta.badge}</span>}
-              </div>
-              <div class="f50-card-value-row">
-                <div class="f50-kpi-value num">{netMeta?.value ?? '--'}</div>
-              </div>
-              <div class="f50-card-sub" title={netMeta?.sub}>
-                {netMeta?.sub ?? '--'}
+              <div class="f50-metric-cell">
+                <span class="f50-metric-label">外网连通</span>
+                <span class={`f50-metric-val num ${netMeta?.level ?? ''}`}>
+                  {netMeta?.value ?? '--'}
+                </span>
+                <span class="f50-metric-hint">{netMeta?.hint ?? '--'}</span>
               </div>
             </div>
           </section>
 
           {state && (
-            <section class="f50-trends-grid" aria-label="近期 30 分钟趋势">
+            <section class="f50-panel-card" aria-label="近期 30 分钟趋势">
               <SparklineChart
                 id="rsrp"
-                title="信号趋势（RSRP）"
+                title="信号趋势"
                 unit=" dBm"
                 points={state.history.map((p) => ({ ts: p.ts, value: p.rsrpDbm }))}
                 threshold={state.settings.minRsrpDbm}
@@ -469,7 +424,7 @@ function App(): JSX.Element {
               />
               <SparklineChart
                 id="temp"
-                title="机身温度趋势"
+                title="温度趋势"
                 unit="°C"
                 points={state.history.map((p) => ({ ts: p.ts, value: p.tempC }))}
                 threshold={state.settings.maxTempC}
@@ -484,14 +439,17 @@ function App(): JSX.Element {
 
       <footer class="f50-footer num">
         <span>
-          {snap ? `${snap.modelName} · ${snap.firmwareVersion || 'F50 Pro'}` : 'MU3353'}
+          {showLiveMetrics
+            ? `更新于 ${formatTime(state?.lastSuccessAt ?? null)} · ${state?.nextPollInSec ?? 20}s`
+            : mode === 'paused'
+              ? 'MU3353 · 已暂停'
+              : isOffline
+                ? `MU3353 · ${state?.settings.offlineBackoffSec ?? 90}s 探测`
+                : 'MU3353 · 连接中'}
         </span>
-        <span>
-          {mode === 'offline' && state?.lastAttemptAt
-            ? `最后成功 ${formatTime(state.lastSuccessAt)} · 尝试 ${formatTime(state.lastAttemptAt)}`
-            : `最后成功 ${formatTime(state?.lastSuccessAt ?? null)}`}
-          {state?.nextPollInSec ? ` · 周期 ${state.nextPollInSec}s` : ''}
-        </span>
+        <button class="f50-link-btn" type="button" disabled={!state} onClick={handleCopy}>
+          复制诊断
+        </button>
       </footer>
     </div>
   )
