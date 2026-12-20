@@ -72,7 +72,6 @@ describe('f50-client normalization', () => {
     if (valid.ok) {
       assert.equal(valid.snapshot.signalBar, null)
       assert.equal(valid.snapshot.rsrpDbm, null)
-      assert.equal(valid.snapshot.tempC, null)
       assert.equal(valid.snapshot.pppStatus, 'connected')
     }
   })
@@ -127,7 +126,6 @@ describe('fetchF50Status HTTP behavior', () => {
           assert.equal(res5g.snapshot.providerLabel, '联通')
           assert.equal(res5g.snapshot.networkGen, '5G SA')
           assert.equal(res5g.snapshot.rsrpDbm, -91)
-          assert.equal(res5g.snapshot.tempC, 30)
           assert.equal(res5g.snapshot.pppStatus, 'connected')
         }
 

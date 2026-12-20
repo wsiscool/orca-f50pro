@@ -291,7 +291,6 @@ export class MonitorScheduler {
             ts: snapshot.ts,
             rsrpDbm: snapshot.rsrpDbm,
             signalBar: snapshot.signalBar,
-            tempC: snapshot.tempC,
             networkGen: snapshot.networkGen,
             internetReachable: snapshot.internetReachable,
             probeLatencyMs: snapshot.probeLatencyMs

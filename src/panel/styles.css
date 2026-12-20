@@ -343,10 +343,10 @@ textarea {
   background: var(--f50-danger);
 }
 
-/* 3-column compact metrics strip */
+/* 2-column compact metrics strip */
 .f50-metrics-strip {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border-top: 1px solid var(--f50-border);
 }
 
@@ -438,7 +438,7 @@ textarea {
 
 .f50-chart-svg {
   width: 100%;
-  height: 68px;
+  height: 86px;
   display: block;
 }
 

@@ -9,7 +9,6 @@ import type {
 export const ALERT_PRIORITY: readonly AlertKind[] = [
   'cellular-disconnected',
   'false-online',
-  'high-temp',
   'weak-signal',
   'fallback-4g'
 ] as const
@@ -36,7 +35,7 @@ function is5G(gen: DeviceSnapshot['networkGen']): boolean {
 export class AlertEngine {
   private readonly rules = new Map<AlertKind, RuleState>()
   private hasSeen5G = false
-  private lastThresholds: { maxTempC: number; minRsrpDbm: number; minSignalBar: number } | null = null
+  private lastThresholds: { minRsrpDbm: number; minSignalBar: number } | null = null
 
   constructor() {
     for (const kind of ALERT_PRIORITY) {
@@ -57,7 +56,6 @@ export class AlertEngine {
       this.hasSeen5G = true
     }
     this.lastThresholds = {
-      maxTempC: settings.maxTempC,
       minRsrpDbm: settings.minRsrpDbm,
       minSignalBar: settings.minSignalBar
     }
@@ -122,33 +120,7 @@ export class AlertEngine {
       newlyTriggeredToNotify
     )
 
-    // 3. high-temp (2 consecutive valid samples >= maxTempC)
-    const tempEval: SampleEval =
-      snapshot.tempC === null || !Number.isFinite(snapshot.tempC)
-        ? 'invalid'
-        : snapshot.tempC >= settings.maxTempC
-          ? 'triggered'
-          : 'normal'
-    this.stepRule(
-      'high-temp',
-      tempEval,
-      2,
-      cooldownMs,
-      settings.notifyOnAlert,
-      nowMs,
-      () => ({
-        kind: 'high-temp',
-        severity: 'warning',
-        title: `机身温度偏高（${snapshot.tempC}°C）`,
-        detail: `当前板载温度 ${snapshot.tempC}°C，已达到阈值 ${settings.maxTempC}°C。`,
-        advice: '请移离金属机台下方或密闭遮挡，改善散热并改善信号以降低基带发射功耗。',
-        shortLabel: `🔥 F50 ${snapshot.tempC}°C`,
-        sinceTs: nowMs
-      }),
-      newlyTriggeredToNotify
-    )
-
-    // 4. weak-signal (valid RSRP <= minRsrpDbm OR valid signalBar <= minSignalBar)
+    // 3. weak-signal (valid RSRP <= minRsrpDbm OR valid signalBar <= minSignalBar)
     const hasRsrp = snapshot.rsrpDbm !== null && Number.isFinite(snapshot.rsrpDbm)
     const hasBar = snapshot.signalBar !== null && Number.isFinite(snapshot.signalBar)
     let weakEval: SampleEval
@@ -248,15 +220,11 @@ export class AlertEngine {
       fallbackRule.active = null
     }
 
-    const tempRule = this.rules.get('high-temp')!
     const weakRule = this.rules.get('weak-signal')!
 
-    // If thresholds changed while a rule is not yet active, reset stale pending debounce streaks
+    // If thresholds changed while weak-signal is not yet active, reset stale pending debounce streak
     // without touching lastNotifiedAt cooldowns.
     if (this.lastThresholds) {
-      if (this.lastThresholds.maxTempC !== settings.maxTempC && !tempRule.active) {
-        tempRule.consecutiveCount = 0
-      }
       if (
         (this.lastThresholds.minRsrpDbm !== settings.minRsrpDbm ||
           this.lastThresholds.minSignalBar !== settings.minSignalBar) &&
@@ -266,25 +234,11 @@ export class AlertEngine {
       }
     }
     this.lastThresholds = {
-      maxTempC: settings.maxTempC,
       minRsrpDbm: settings.minRsrpDbm,
       minSignalBar: settings.minSignalBar
     }
 
     if (snapshot) {
-      // High-temp: clear if new maxTempC is no longer breached, or refresh detail text
-      if (tempRule.active && snapshot.tempC !== null && Number.isFinite(snapshot.tempC)) {
-        if (snapshot.tempC < settings.maxTempC) {
-          tempRule.active = null
-          tempRule.consecutiveCount = 0
-        } else {
-          tempRule.active = {
-            ...tempRule.active,
-            detail: `当前板载温度 ${snapshot.tempC}°C，已达到阈值 ${settings.maxTempC}°C。`
-          }
-        }
-      }
-
       // Weak-signal: clear if new minRsrpDbm & minSignalBar are no longer breached
       if (weakRule.active) {
         const hasRsrp = snapshot.rsrpDbm !== null && Number.isFinite(snapshot.rsrpDbm)

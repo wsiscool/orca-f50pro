@@ -9,7 +9,6 @@ export type HealthTone = 'neutral' | 'success' | 'warning' | 'danger'
 export type AlertKind =
   | 'cellular-disconnected'
   | 'false-online'
-  | 'high-temp'
   | 'weak-signal'
   | 'fallback-4g'
 
@@ -22,7 +21,6 @@ export interface PluginSettings {
   probeUrl: string
   minRsrpDbm: number
   minSignalBar: number
-  maxTempC: number
   debounceCount: number
   cooldownMin: number
   notifyOnAlert: boolean
@@ -36,7 +34,6 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   probeUrl: 'http://connect.rom.miui.com/generate_204',
   minRsrpDbm: -105,
   minSignalBar: 1,
-  maxTempC: 45,
   debounceCount: 3,
   cooldownMin: 10,
   notifyOnAlert: true,
@@ -53,7 +50,6 @@ export interface DeviceSnapshot {
   networkGen: NetworkGeneration
   signalBar: number | null
   rsrpDbm: number | null
-  tempC: number | null
   pppStatusRaw: string
   pppStatus: PppStatus
   roamStatus: string
@@ -70,7 +66,6 @@ export interface HistoryPoint {
   ts: number
   rsrpDbm: number | null
   signalBar: number | null
-  tempC: number | null
   networkGen: NetworkGeneration
   internetReachable: boolean | null
   probeLatencyMs: number | null

@@ -33,13 +33,6 @@ function getSignalQuality(snap: DeviceSnapshot): { label: string; level: 'ok' | 
   return { label: '未知', level: 'warn' }
 }
 
-function getTempLevel(tempC: number | null, maxTempC: number): 'ok' | 'warn' | 'err' {
-  if (tempC === null) return 'warn'
-  if (tempC >= maxTempC) return 'err'
-  if (tempC >= maxTempC - 5) return 'warn'
-  return 'ok'
-}
-
 function getInternetMeta(snap: DeviceSnapshot): {
   value: string
   hint: string
@@ -91,7 +84,6 @@ function buildDiagnosticSummary(state: MonitorStatePayload): string {
       `设备型号: ${snap.modelName} (${snap.firmwareVersion || 'unknown'})`,
       `网络制式: ${snap.providerLabel} · ${snap.networkGen} (${formatRoamLabel(snap.roamStatus)})`,
       `信号强度: ${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
-      `机身温度: ${snap.tempC !== null ? `${snap.tempC}°C` : '--'}`,
       `蜂窝拨号: ${snap.pppStatus}`,
       `外网探活: ${snap.internetReachable === true ? `正常 (${snap.probeLatencyMs ?? '--'}ms)` : snap.internetReachable === false ? `失败 (${formatSafeErrorCategory(snap.probeErrorCode)})` : '未探测'}`
     )
@@ -102,7 +94,7 @@ function buildDiagnosticSummary(state: MonitorStatePayload): string {
     lines.push(`活跃告警: ${state.activeAlerts.map((a) => a.title).join(' | ')}`)
   }
   lines.push(
-    `轮询配置: 在线 ${state.settings.pollIntervalSec}s / 离线退避 ${state.settings.offlineBackoffSec}s / 弱信号阈值 ${state.settings.minRsrpDbm}dBm / 高温阈值 ${state.settings.maxTempC}°C`
+    `轮询配置: 在线 ${state.settings.pollIntervalSec}s / 离线退避 ${state.settings.offlineBackoffSec}s / 弱信号阈值 ${state.settings.minRsrpDbm}dBm`
   )
   return lines.join('\n')
 }
@@ -278,7 +270,6 @@ function App(): JSX.Element {
             : '在线'
 
   const sigQuality = snap ? getSignalQuality(snap) : null
-  const tempLevel = snap && state ? getTempLevel(snap.tempC, state.settings.maxTempC) : 'ok'
   const netMeta = snap ? getInternetMeta(snap) : null
 
   return (
@@ -385,14 +376,6 @@ function App(): JSX.Element {
 
             <div class="f50-metrics-strip">
               <div class="f50-metric-cell">
-                <span class="f50-metric-label">机身温度</span>
-                <span class={`f50-metric-val num ${tempLevel}`}>
-                  {snap.tempC !== null ? `${snap.tempC}°C` : '--'}
-                </span>
-                <span class="f50-metric-hint num">阈值 {state?.settings.maxTempC ?? 45}°C</span>
-              </div>
-
-              <div class="f50-metric-cell">
                 <span class="f50-metric-label">信号格数</span>
                 <span class={`f50-metric-val num ${sigQuality?.level ?? ''}`}>
                   {snap.signalBar !== null ? `${snap.signalBar} / 5` : '--'}
@@ -411,26 +394,16 @@ function App(): JSX.Element {
           </section>
 
           {state && (
-            <section class="f50-panel-card" aria-label="近期 30 分钟趋势">
+            <section class="f50-panel-card" aria-label="近期 30 分钟信号趋势">
               <SparklineChart
                 id="rsrp"
-                title="信号趋势"
+                title="信号趋势（30 分钟）"
                 unit=" dBm"
                 points={state.history.map((p) => ({ ts: p.ts, value: p.rsrpDbm }))}
                 threshold={state.settings.minRsrpDbm}
                 thresholdLabel={`${state.settings.minRsrpDbm} dBm`}
                 strokeColor="var(--f50-chart-rsrp)"
                 minSpan={12}
-              />
-              <SparklineChart
-                id="temp"
-                title="温度趋势"
-                unit="°C"
-                points={state.history.map((p) => ({ ts: p.ts, value: p.tempC }))}
-                threshold={state.settings.maxTempC}
-                thresholdLabel={`${state.settings.maxTempC}°C`}
-                strokeColor="var(--f50-success)"
-                minSpan={8}
               />
             </section>
           )}

@@ -20,7 +20,6 @@ function makeSnapshot(ts: number, overrides: Partial<DeviceSnapshot> = {}): Devi
     networkGen: '5G SA',
     signalBar: 5,
     rsrpDbm: -91,
-    tempC: 30,
     pppStatusRaw: 'ipv4_ipv6_connected',
     pppStatus: 'connected',
     roamStatus: 'Home',

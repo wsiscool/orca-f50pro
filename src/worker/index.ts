@@ -109,7 +109,6 @@ function normalizeSettings(raw: Record<string, unknown> | undefined): PluginSett
     probeUrl: readString(raw.probeUrl, DEFAULT_SETTINGS.probeUrl),
     minRsrpDbm: readInt(raw.minRsrpDbm, DEFAULT_SETTINGS.minRsrpDbm, -140, -60),
     minSignalBar: readInt(raw.minSignalBar, DEFAULT_SETTINGS.minSignalBar, 0, 4),
-    maxTempC: readInt(raw.maxTempC, DEFAULT_SETTINGS.maxTempC, 35, 75),
     debounceCount: readInt(raw.debounceCount, DEFAULT_SETTINGS.debounceCount, 1, 10),
     cooldownMin: readInt(raw.cooldownMin, DEFAULT_SETTINGS.cooldownMin, 1, 120),
     notifyOnAlert: readBool(raw.notifyOnAlert, DEFAULT_SETTINGS.notifyOnAlert),
@@ -163,7 +162,6 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
   const parts: string[] = [`${snap.providerLabel} ${shortNetworkGen(snap)}`]
   if (snap.rsrpDbm !== null) parts.push(`${snap.rsrpDbm}dBm`)
   else if (snap.signalBar !== null) parts.push(`${snap.signalBar}格`)
-  if (snap.tempC !== null) parts.push(`${snap.tempC}°C`)
 
   const text = primary ? primary.shortLabel : parts.join(' · ')
   const icon: 'activity' | 'warning' | 'error' =
@@ -189,7 +187,6 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
     `设备：中兴 F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
     `网络：${snap.providerLabel} · ${snap.networkGen}${snap.roamStatus ? ` (${snap.roamStatus})` : ''}`,
     `信号：${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
-    `温度：${snap.tempC !== null ? `${snap.tempC}°C` : '--'}`,
     `连通：${internetLine}`
   ]
   if (state.activeAlerts.length > 0) {

@@ -14,7 +14,6 @@ function snap(ts: number, overrides: Partial<DeviceSnapshot> = {}): DeviceSnapsh
     networkGen: '5G SA',
     signalBar: 5,
     rsrpDbm: -90,
-    tempC: 32,
     pppStatusRaw: 'ipv4_ipv6_connected',
     pppStatus: 'connected',
     roamStatus: 'Home',
@@ -58,30 +57,30 @@ describe('AlertEngine', () => {
 
   it('orders multi-alerts by priority and recalculates on partial recovery', () => {
     const engine = new AlertEngine()
-    const s = { ...DEFAULT_SETTINGS, debounceCount: 2, maxTempC: 45 }
+    const s = { ...DEFAULT_SETTINGS, debounceCount: 2, minRsrpDbm: -105 }
 
-    engine.evaluate(snap(1000, { pppStatus: 'disconnected', tempC: 47, internetReachable: null }), s)
+    engine.evaluate(snap(1000, { pppStatus: 'disconnected', rsrpDbm: -112, internetReachable: null }), s)
     const both = engine.evaluate(
-      snap(2000, { pppStatus: 'disconnected', tempC: 48, internetReachable: null }),
+      snap(2000, { pppStatus: 'disconnected', rsrpDbm: -115, internetReachable: null }),
       s
     )
     assert.deepEqual(
       both.activeAlerts.map((a) => a.kind),
-      ['cellular-disconnected', 'high-temp']
+      ['cellular-disconnected', 'weak-signal']
     )
     assert.equal(both.primaryAlert?.kind, 'cellular-disconnected')
     assert.equal(both.healthTone, 'danger')
 
-    // Partial recovery: cellular reconnects, high-temp remains
+    // Partial recovery: cellular reconnects, weak-signal remains
     const partial = engine.evaluate(
-      snap(3000, { pppStatus: 'connected', tempC: 46, internetReachable: true }),
+      snap(3000, { pppStatus: 'connected', rsrpDbm: -112, internetReachable: true }),
       s
     )
     assert.deepEqual(
       partial.activeAlerts.map((a) => a.kind),
-      ['high-temp']
+      ['weak-signal']
     )
-    assert.equal(partial.primaryAlert?.kind, 'high-temp')
+    assert.equal(partial.primaryAlert?.kind, 'weak-signal')
     assert.equal(partial.healthTone, 'warning')
   })
 
@@ -139,10 +138,10 @@ describe('AlertEngine', () => {
 
   it('P1-02: recomputeForSettings does not advance debounce count or consume cooldown', () => {
     const engine = new AlertEngine()
-    const s = { ...DEFAULT_SETTINGS, maxTempC: 45 }
+    const s = { ...DEFAULT_SETTINGS, minRsrpDbm: -105, debounceCount: 2 }
 
-    // 1st high-temp sample: pending confirmation
-    const s1 = snap(1000, { tempC: 49 })
+    // 1st weak-signal sample: pending confirmation
+    const s1 = snap(1000, { rsrpDbm: -110, signalBar: 2 })
     const r1 = engine.evaluate(s1, s)
     assert.equal(r1.activeAlerts.length, 0)
 
@@ -150,42 +149,39 @@ describe('AlertEngine', () => {
     const recomputed = engine.recomputeForSettings(s1, { ...s, pollIntervalSec: 15 })
     assert.equal(recomputed.activeAlerts.length, 0)
 
-    // 2nd real high-temp sample -> triggers alert AND emits notification
-    const s2 = snap(20_000, { tempC: 49 })
+    // 2nd real weak-signal sample -> triggers alert AND emits notification
+    const s2 = snap(20_000, { rsrpDbm: -110, signalBar: 2 })
     const r2 = engine.evaluate(s2, { ...s, pollIntervalSec: 15 })
-    assert.equal(r2.primaryAlert?.kind, 'high-temp')
+    assert.equal(r2.primaryAlert?.kind, 'weak-signal')
     assert.equal(r2.newlyTriggeredToNotify.length, 1)
 
-    // Raising maxTempC above current temp clears active alert without waiting for next poll
-    const cleared = engine.recomputeForSettings(s2, { ...s, maxTempC: 55 })
+    // Lowering minRsrpDbm below current RSRP clears active alert without waiting for next poll
+    const cleared = engine.recomputeForSettings(s2, { ...s, minRsrpDbm: -120 })
     assert.equal(cleared.activeAlerts.length, 0)
     assert.equal(cleared.healthTone, 'success')
   })
 
-  it('P2-02: changing alert thresholds resets pending inactive debounce counts for temp and weak-signal', () => {
+  it('P2-02: changing alert thresholds resets pending inactive debounce counts for weak-signal', () => {
     const engine = new AlertEngine()
-    const base = { ...DEFAULT_SETTINGS, maxTempC: 45, minRsrpDbm: -105, minSignalBar: 1, debounceCount: 2 }
+    const base = { ...DEFAULT_SETTINGS, minRsrpDbm: -105, minSignalBar: 1, debounceCount: 2 }
 
-    // 1st sample: 46°C (>= 45) and -106 dBm (<= -105), both pending (count=1)
-    const s1 = snap(1000, { tempC: 46, rsrpDbm: -106, signalBar: 2 })
+    // 1st sample: -106 dBm (<= -105), pending (count=1)
+    const s1 = snap(1000, { rsrpDbm: -106, signalBar: 2 })
     assert.equal(engine.evaluate(s1, base).activeAlerts.length, 0)
 
-    // Raise maxTempC to 50 and tighten minRsrpDbm to -110 -> pending counts must reset to 0
-    const nextSettings = { ...base, maxTempC: 50, minRsrpDbm: -110 }
+    // Tighten minRsrpDbm to -110 -> pending count must reset to 0
+    const nextSettings = { ...base, minRsrpDbm: -110 }
     engine.recomputeForSettings(s1, nextSettings)
 
-    // Next sample: 51°C and -112 dBm -> should be count=1 under new thresholds (NOT trigger yet!)
-    const s2 = snap(20_000, { tempC: 51, rsrpDbm: -112, signalBar: 2 })
+    // Next sample: -112 dBm -> should be count=1 under new threshold (NOT trigger yet!)
+    const s2 = snap(20_000, { rsrpDbm: -112, signalBar: 2 })
     const r2 = engine.evaluate(s2, nextSettings)
     assert.equal(r2.activeAlerts.length, 0)
 
-    // 2nd consecutive sample under new thresholds -> now both trigger
-    const s3 = snap(40_000, { tempC: 51, rsrpDbm: -112, signalBar: 2 })
+    // 2nd consecutive sample under new threshold -> now triggers
+    const s3 = snap(40_000, { rsrpDbm: -112, signalBar: 2 })
     const r3 = engine.evaluate(s3, nextSettings)
-    assert.deepEqual(
-      r3.activeAlerts.map((a) => a.kind),
-      ['high-temp', 'weak-signal']
-    )
-    assert.equal(r3.newlyTriggeredToNotify.length, 2)
+    assert.equal(r3.primaryAlert?.kind, 'weak-signal')
+    assert.equal(r3.newlyTriggeredToNotify.length, 1)
   })
 })

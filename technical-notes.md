@@ -38,8 +38,8 @@
 - **公开状态接口**（`/goform/goform_get_cmd_process` 未鉴权字段及登录页展示）：
   - 型号与固件版本（`model_name`, `wa_inner_version`）
   - 运营商与网络制式（`network_provider`, `network_type`）
-  - 信号格数与实时信号强度（`signalbar` 及登录页 `-xx dBm`）
-  - 实时上下行总速率、温度/供电状态码、当前 SSID
+  - 信号格数与实时信号强度（`signalbar`、`Z5g_rsrp` 及登录页 `-xx dBm`）
+  - 蜂窝拨号状态（`ppp_status`）、供电假电池状态码（注意：`MU3353` 无内置电池，`battery_temp` 恒定返回假电池常量 `"30"`，并非真实 CPU 温度；真实温控传感器字段 `ThermSensorTemp_0`、`wifi_chip_temp`、`therm_pa_level` 需管理员登录后才返回有效值）
 - **受登录保护（未登录返回空，无法获取）**：
   - IMEI、IMSI、ICCID、短信、Wi-Fi 密码、管理员密码、其他已连入设备列表（MAC/IP/主机名）、基站详细 PCI/频点、系统日志。
 
