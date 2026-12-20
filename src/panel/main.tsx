@@ -2,6 +2,8 @@ import { render, type JSX } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import '../protocol.ts'
 import {
+  evaluateSignalPresentation,
+  formatDeviceName,
   formatProviderName,
   formatRoamName,
   formatSafeErrorCategory,
@@ -17,24 +19,6 @@ function formatTime(ts: number | null): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
-function getSignalQuality(
-  snap: DeviceSnapshot,
-  ui: UiStrings
-): { label: string; level: 'ok' | 'warn' | 'err' } {
-  if (snap.rsrpDbm !== null) {
-    if (snap.rsrpDbm >= -85) return { label: ui.signalExcellent, level: 'ok' }
-    if (snap.rsrpDbm >= -95) return { label: ui.signalGood, level: 'ok' }
-    if (snap.rsrpDbm >= -104) return { label: ui.signalFair, level: 'warn' }
-    return { label: ui.signalPoor, level: 'err' }
-  }
-  if (snap.signalBar !== null) {
-    if (snap.signalBar >= 4) return { label: ui.signalGood, level: 'ok' }
-    if (snap.signalBar >= 2) return { label: ui.signalFair, level: 'warn' }
-    return { label: ui.signalPoor, level: 'err' }
-  }
-  return { label: ui.unknown, level: 'warn' }
 }
 
 function getInternetMeta(
@@ -73,13 +57,14 @@ function buildDiagnosticSummary(
   ui: UiStrings
 ): string {
   const snap = state.snapshot
+  const deviceName = formatDeviceName(snap?.modelName)
   const modeLabel =
     state.mode === 'online'
       ? ui.modeOnline
       : state.mode === 'paused'
         ? ui.modePaused
         : ui.modeOffline
-  const lines = [ui.diagHeader(formatTime(Date.now())), ui.diagMode(modeLabel)]
+  const lines = [ui.diagHeader(deviceName, formatTime(Date.now())), ui.diagMode(modeLabel)]
 
   if (snap && state.mode === 'online') {
     const provider = formatProviderName(snap.providerRaw, locale)
@@ -90,7 +75,7 @@ function buildDiagnosticSummary(
         ? locale === 'zh-CN'
           ? `${snap.signalBar} 格`
           : `${snap.signalBar}/5`
-        : '--'
+        : null
     const probeText =
       snap.internetReachable === true
         ? ui.probeOk(String(snap.probeLatencyMs ?? '--'))
@@ -327,15 +312,17 @@ function App(): JSX.Element {
             ? state.primaryAlert.title
             : ui.statusOnline
 
-  const sigQuality = snap ? getSignalQuality(snap, ui) : null
+  const deviceName = formatDeviceName(snap?.modelName)
+  const sigPres = snap ? evaluateSignalPresentation(snap, ui) : null
   const netMeta = snap ? getInternetMeta(snap, ui) : null
+  const roamText = snap ? formatRoamName(snap.roamStatus, locale) : ''
 
   return (
     <div class="f50-root">
       <header class="f50-header">
         <div class="f50-brand">
           <span class={`f50-status-dot ${statusTone}`} />
-          <h1 class="f50-title">F50 Pro</h1>
+          <h1 class="f50-title">{deviceName}</h1>
           <span class={`f50-status-text ${statusTone}`}>{statusText}</span>
         </div>
         <div class="f50-actions">
@@ -405,14 +392,14 @@ function App(): JSX.Element {
             {isPaused
               ? ui.pausedTitle
               : isOffline
-                ? ui.offlineTitle
-                : ui.connectingTitle}
+                ? ui.offlineTitle(deviceName)
+                : ui.connectingTitle(deviceName)}
           </div>
           <div class="f50-empty-desc">
             {isPaused
               ? ui.pausedDesc
               : isOffline
-                ? ui.offlineDesc
+                ? ui.offlineDesc(deviceName)
                 : ui.connectingDesc}
           </div>
           {isOffline && (
@@ -432,7 +419,7 @@ function App(): JSX.Element {
                   {formatProviderName(snap.providerRaw, locale)} · {snap.networkGen}
                 </div>
                 <div class="f50-hero-sub">
-                  {formatRoamName(snap.roamStatus, locale)} · {snap.modelName}
+                  {roamText ? `${roamText} · ${snap.modelName}` : snap.modelName}
                 </div>
               </div>
               <div class="f50-hero-right">
@@ -440,17 +427,25 @@ function App(): JSX.Element {
                   {snap.rsrpDbm !== null ? snap.rsrpDbm : '--'}
                   <span class="f50-hero-unit">dBm</span>
                 </div>
-                <SignalBars count={snap.signalBar} level={sigQuality?.level ?? 'warn'} />
+                <SignalBars count={sigPres?.displayBars ?? 0} level={sigPres?.level ?? 'warn'} />
               </div>
             </div>
 
             <div class="f50-metrics-strip">
               <div class="f50-metric-cell">
-                <span class="f50-metric-label">{ui.metricSignalBars}</span>
-                <span class={`f50-metric-val num ${sigQuality?.level ?? ''}`}>
-                  {snap.signalBar !== null ? `${snap.signalBar} / 5` : '--'}
+                <span class="f50-metric-label">
+                  {snap.signalBar !== null ? ui.metricSignalBars : ui.metricSignalQuality}
                 </span>
-                <span class="f50-metric-hint">{sigQuality?.label ?? '--'}</span>
+                <span class={`f50-metric-val num ${sigPres?.level ?? ''}`}>
+                  {snap.signalBar !== null ? `${snap.signalBar} / 5` : (sigPres?.label ?? '--')}
+                </span>
+                <span class="f50-metric-hint">
+                  {snap.signalBar !== null
+                    ? (sigPres?.label ?? '--')
+                    : snap.rsrpDbm !== null
+                      ? ui.signalFromRsrpHint
+                      : '--'}
+                </span>
               </div>
 
               <div class="f50-metric-cell">
@@ -491,10 +486,10 @@ function App(): JSX.Element {
             {showLiveMetrics
               ? ui.footerUpdated(formatTime(state?.lastSuccessAt ?? null), state?.nextPollInSec ?? 20)
               : isPaused
-                ? ui.footerPaused
+                ? ui.footerPaused(deviceName)
                 : isOffline
-                  ? ui.footerOffline(state?.settings.offlineBackoffSec ?? 90)
-                  : ui.footerConnecting}
+                  ? ui.footerOffline(deviceName, state?.settings.offlineBackoffSec ?? 90)
+                  : ui.footerConnecting(deviceName)}
           </span>
           <div class="f50-footer-actions">
             <button

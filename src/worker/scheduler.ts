@@ -285,6 +285,12 @@ export class MonitorScheduler {
         this.lastAttemptAtMs = doneMs
         this.lastErrorCode = null
         this.lastError = null
+        if (
+          this.latestSnapshot !== null &&
+          this.latestSnapshot.modelName.trim().toUpperCase() !== snapshot.modelName.trim().toUpperCase()
+        ) {
+          this.history = []
+        }
         this.latestSnapshot = snapshot
         this.pushHistory(
           {

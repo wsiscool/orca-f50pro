@@ -41,17 +41,21 @@ describe('f50-client normalization', () => {
   it('normalizes providers and network generations', () => {
     assert.equal(normalizeProvider('UNICOM'), '联通')
     assert.equal(normalizeProvider('CHN-CT'), '电信')
+    assert.equal(normalizeNetworkGeneration('5G'), '5G')
+    assert.equal(normalizeNetworkGeneration('NR5G'), '5G')
     assert.equal(normalizeNetworkGeneration('SA'), '5G SA')
     assert.equal(normalizeNetworkGeneration('ENDC'), '5G NSA')
     assert.equal(normalizeNetworkGeneration('LTE'), '4G')
     assert.equal(normalizeNetworkGeneration('NO_SERVICE'), 'NO_SERVICE')
   })
 
-  it('rejects non-MU3353 devices and sanitizes out-of-range numbers to null', () => {
+  it('rejects unsupported devices and sanitizes out-of-range numbers to null', () => {
     const nonTarget = parseF50Response({ model_name: 'MU5120', signalbar: '4' }, 1000)
     assert.equal(nonTarget.ok, false)
     if (!nonTarget.ok) {
       assert.equal(nonTarget.reason, 'non-target')
+      assert.match(nonTarget.message, /MU3353/)
+      assert.match(nonTarget.message, /V50/)
     }
 
     const valid = parseF50Response(
@@ -70,9 +74,37 @@ describe('f50-client normalization', () => {
     )
     assert.equal(valid.ok, true)
     if (valid.ok) {
+      assert.equal(valid.snapshot.modelName, 'MU3353')
       assert.equal(valid.snapshot.signalBar, null)
       assert.equal(valid.snapshot.rsrpDbm, null)
       assert.equal(valid.snapshot.pppStatus, 'connected')
+    }
+  })
+
+  it('parses ZTE V50 unauthenticated response and normalizes model name casing/whitespace', () => {
+    const v50 = parseF50Response(
+      {
+        wa_inner_version: 'V50_V1.0.0B27',
+        ppp_status: 'ipv4_ipv6_connected',
+        network_type: '5G',
+        network_provider: 'CMCC',
+        battery_charging: '1',
+        model_name: ' v50 ',
+        Z5g_rsrp: -76
+      },
+      3000
+    )
+    assert.equal(v50.ok, true)
+    if (v50.ok) {
+      assert.equal(v50.snapshot.modelName, 'V50')
+      assert.equal(v50.snapshot.firmwareVersion, 'V50_V1.0.0B27')
+      assert.equal(v50.snapshot.providerLabel, '移动')
+      assert.equal(v50.snapshot.networkGen, '5G')
+      assert.equal(v50.snapshot.rsrpDbm, -76)
+      assert.equal(v50.snapshot.signalBar, null)
+      assert.equal(v50.snapshot.roamStatus, '')
+      assert.equal(v50.snapshot.wifiOn, null)
+      assert.equal(v50.snapshot.pppStatus, 'connected')
     }
   })
 })

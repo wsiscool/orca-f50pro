@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 import '../protocol.ts'
 import {
+  formatDeviceFullLabel,
+  formatDeviceName,
+  formatDeviceShortTag,
   formatProviderName,
   formatRoamName,
   formatSafeErrorCategory,
@@ -208,7 +211,7 @@ function normalizeSettings(raw: Record<string, unknown> | undefined): PluginSett
   }
 }
 
-function buildStatusBarPayload(state: MonitorStatePayload): {
+export function buildStatusBarPayload(state: MonitorStatePayload): {
   id: string
   text: string
   icon: 'activity' | 'warning' | 'error' | 'pause' | 'globe'
@@ -217,16 +220,18 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
 } {
   const locale = state.locale
   const zh = locale === 'zh-CN'
+  const deviceName = formatDeviceName(state.snapshot?.modelName)
+  const deviceTag = formatDeviceShortTag(state.snapshot?.modelName)
 
   if (state.mode === 'paused') {
     return {
       id: STATUS_BAR_ID,
-      text: zh ? 'F50 已暂停' : 'F50 Paused',
+      text: zh ? `${deviceTag} 已暂停` : `${deviceTag} Paused`,
       icon: 'pause',
       tone: 'neutral',
       tooltip: zh
-        ? '中兴 F50 Pro (MU3353) 监控已暂停\n点击打开右侧「F50 Pro 监控」面板恢复'
-        : 'ZTE F50 Pro (MU3353) monitoring is paused\nClick to open the F50 Pro Monitor panel'
+        ? `中兴 ${deviceName} 监控已暂停\n点击打开右侧监控面板恢复`
+        : `ZTE ${deviceName} monitoring is paused\nClick to open the monitor panel`
     }
   }
 
@@ -234,16 +239,16 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
     const errText = state.lastErrorCode
       ? formatSafeErrorCategory(state.lastErrorCode, locale)
       : zh
-        ? '等待连入 F50 Pro 热点'
-        : 'Waiting for F50 Pro hotspot'
+        ? `等待连入 ${deviceName} 热点`
+        : `Waiting for ${deviceName} hotspot`
     return {
       id: STATUS_BAR_ID,
-      text: zh ? 'F50 离线' : 'F50 Offline',
+      text: zh ? `${deviceTag} 离线` : `${deviceTag} Offline`,
       icon: 'globe',
       tone: 'neutral',
       tooltip: zh
-        ? `中兴 F50 Pro (MU3353) 未连接\n退避探测周期：${state.settings.offlineBackoffSec}s\n状态：${errText}`
-        : `ZTE F50 Pro (MU3353) offline\nBackoff probe: ${state.settings.offlineBackoffSec}s\nStatus: ${errText}`
+        ? `中兴 ${deviceName} 未连接\n退避探测周期：${state.settings.offlineBackoffSec}s\n状态：${errText}`
+        : `ZTE ${deviceName} offline\nBackoff probe: ${state.settings.offlineBackoffSec}s\nStatus: ${errText}`
     }
   }
 
@@ -285,17 +290,38 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
               : 'Internet status unknown'
 
   const roam = formatRoamName(snap.roamStatus, locale)
+  const deviceLine = formatDeviceFullLabel(snap.modelName, snap.firmwareVersion, locale)
+  const networkText = roam
+    ? `${provider} · ${snap.networkGen} (${roam})`
+    : `${provider} · ${snap.networkGen}`
+  const signalTextZh =
+    snap.rsrpDbm !== null && snap.signalBar !== null
+      ? `${snap.rsrpDbm} dBm / ${snap.signalBar} 格`
+      : snap.rsrpDbm !== null
+        ? `${snap.rsrpDbm} dBm`
+        : snap.signalBar !== null
+          ? `${snap.signalBar} 格`
+          : '--'
+  const signalTextEn =
+    snap.rsrpDbm !== null && snap.signalBar !== null
+      ? `${snap.rsrpDbm} dBm / ${snap.signalBar}/5 bars`
+      : snap.rsrpDbm !== null
+        ? `${snap.rsrpDbm} dBm`
+        : snap.signalBar !== null
+          ? `${snap.signalBar}/5 bars`
+          : '--'
+
   const tooltipLines = zh
     ? [
-        `设备：中兴 F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
-        `网络：${provider} · ${snap.networkGen} (${roam})`,
-        `信号：${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
+        `设备：${deviceLine}`,
+        `网络：${networkText}`,
+        `信号：${signalTextZh}`,
         `连通：${internetLine}`
       ]
     : [
-        `Device: ZTE F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
-        `Network: ${provider} · ${snap.networkGen} (${roam})`,
-        `Signal: ${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar}/5 bars` : '--'}`,
+        `Device: ${deviceLine}`,
+        `Network: ${networkText}`,
+        `Signal: ${signalTextEn}`,
         `Internet: ${internetLine}`
       ]
 
@@ -367,12 +393,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  const notifyAlerts = (alerts: ActiveAlert[]): void => {
+  const notifyAlerts = (alerts: ActiveAlert[], modelName?: string | null): void => {
     const zh = getLocale() === 'zh-CN'
+    const deviceName = formatDeviceName(modelName)
     for (const alert of alerts) {
       void orca.host
         .call('notifications.show', {
-          title: zh ? `F50 Pro：${alert.title}` : `F50 Pro: ${alert.title}`,
+          title: zh ? `${deviceName}：${alert.title}` : `${deviceName}: ${alert.title}`,
           body: `${alert.detail} ${alert.advice}`
         })
         .catch((err) => {
@@ -389,7 +416,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       activeAlerts = evaluation.activeAlerts
       primaryAlert = evaluation.primaryAlert
       healthTone = evaluation.healthTone
-      notifyAlerts(evaluation.newlyTriggeredToNotify)
+      notifyAlerts(evaluation.newlyTriggeredToNotify, event.snapshot.modelName)
     } else if (event.reason === 'offline') {
       healthTone = 'neutral'
     } else if (event.reason === 'settings') {
@@ -460,18 +487,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
     orca.commands.register('f50.showStatus', async () => {
       const zh = getLocale() === 'zh-CN'
+      const state = buildStatePayload()
+      const deviceName = formatDeviceName(state.snapshot?.modelName)
       const opened = await openMonitorPanel()
       if (opened) {
-        return zh ? '已打开 F50 Pro 监控面板' : 'Opened F50 Pro Monitor panel'
+        return zh ? `已打开 ${deviceName} 监控面板` : `Opened ${deviceName} Monitor panel`
       }
-      const state = buildStatePayload()
       const summary = buildStatusBarPayload(state)
       const body = zh
-        ? `${summary.tooltip}\n提示：可在右侧边栏打开「F50 Pro 监控」查看趋势图`
-        : `${summary.tooltip}\nTip: Open the F50 Pro Monitor panel in the right sidebar for trends`
+        ? `${summary.tooltip}\n提示：可在右侧边栏打开监控面板查看趋势图`
+        : `${summary.tooltip}\nTip: Open the monitor panel in the right sidebar for trends`
       await orca.host
         .call('notifications.show', {
-          title: zh ? `F50 Pro：${summary.text}` : `F50 Pro: ${summary.text}`,
+          title: zh ? `${deviceName}：${summary.text}` : `${deviceName}: ${summary.text}`,
           body
         })
         .catch((err) => {
@@ -499,13 +527,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     orca.commands.register('f50.togglePause', () => {
       const zh = getLocale() === 'zh-CN'
       const mode = scheduler.togglePause()
+      const deviceName = formatDeviceName(scheduler.getState().snapshot?.modelName)
       return mode === 'paused'
         ? zh
-          ? 'F50 Pro 监控已暂停'
-          : 'F50 Pro monitoring paused'
+          ? `${deviceName} 监控已暂停`
+          : `${deviceName} monitoring paused`
         : zh
-          ? 'F50 Pro 监控已恢复'
-          : 'F50 Pro monitoring resumed'
+          ? `${deviceName} 监控已恢复`
+          : `${deviceName} monitoring resumed`
     })
   ]
 

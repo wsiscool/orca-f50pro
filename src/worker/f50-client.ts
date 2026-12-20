@@ -17,6 +17,8 @@ export const F50_QUERY_FIELDS = [
 ] as const
 
 export const TARGET_MODEL_NAME = 'MU3353'
+export const SUPPORTED_MODEL_NAMES = ['MU3353', 'V50'] as const
+const SUPPORTED_MODEL_SET = new Set<string>(SUPPORTED_MODEL_NAMES)
 const MAX_BODY_BYTES = 64 * 1024
 
 const PPP_CONNECTED_SET = new Set([
@@ -86,6 +88,9 @@ export function normalizeNetworkGeneration(raw: unknown): NetworkGeneration {
   if (!upper || upper === 'NO_SERVICE' || upper === 'NOSERVICE' || upper === 'LIMITED_SERVICE') {
     return 'NO_SERVICE'
   }
+  if (upper === '5G' || upper === 'NR5G' || upper === '5G_ONLY') {
+    return '5G'
+  }
   if (upper === 'SA' || upper === '5G SA' || upper === '5G_SA' || upper === 'NR5G-SA' || upper === 'NR5G_SA') {
     return '5G SA'
   }
@@ -134,14 +139,16 @@ export function parseF50Response(
   raw: Record<string, unknown>,
   nowMs: number = Date.now()
 ): { ok: true; snapshot: DeviceSnapshot } | { ok: false; reason: 'non-target'; message: string } {
-  const modelName = typeof raw.model_name === 'string' ? raw.model_name.trim() : ''
-  if (modelName.toUpperCase() !== TARGET_MODEL_NAME) {
+  const modelNameRaw = typeof raw.model_name === 'string' ? raw.model_name.trim() : ''
+  const modelName = modelNameRaw.toUpperCase()
+  if (!SUPPORTED_MODEL_SET.has(modelName)) {
+    const supportedList = SUPPORTED_MODEL_NAMES.join(' / ')
     return {
       ok: false,
       reason: 'non-target',
-      message: modelName
-        ? `非目标设备型号 (${modelName}，期望 ${TARGET_MODEL_NAME})`
-        : '网关响应缺少目标设备型号 MU3353'
+      message: modelNameRaw
+        ? `非目标设备型号 (${modelNameRaw}，当前支持 ${supportedList})`
+        : `网关响应缺少受支持设备型号 (${supportedList})`
     }
   }
 
@@ -208,7 +215,7 @@ export async function fetchF50Status(options: FetchF50Options): Promise<FetchF50
   }
 
   if (baseUrl.protocol !== 'http:') {
-    return { ok: false, reason: 'network', message: 'F50 Pro 管理后台仅支持 http 协议' }
+    return { ok: false, reason: 'network', message: '设备管理后台仅支持 http 协议' }
   }
 
   const cmd = F50_QUERY_FIELDS.join(',')
@@ -322,7 +329,7 @@ export async function fetchF50Status(options: FetchF50Options): Promise<FetchF50
         finish({ ok: false, reason: 'timeout', message: `采集超时（>${timeoutMs}ms）` })
         return
       }
-      finish({ ok: false, reason: 'network', message: err.message || '无法连接 F50 Pro 网关' })
+      finish({ ok: false, reason: 'network', message: err.message || '无法连接设备网关' })
     })
 
     req.end()

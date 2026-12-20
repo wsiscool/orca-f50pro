@@ -184,4 +184,159 @@ describe('AlertEngine', () => {
     assert.equal(r3.primaryAlert?.kind, 'weak-signal')
     assert.equal(r3.newlyTriggeredToNotify.length, 1)
   })
+
+  it('resets alert state and 5G history when switching from F50 Pro to V50 and back', () => {
+    const engine = new AlertEngine()
+    const s = { ...DEFAULT_SETTINGS, debounceCount: 3, minRsrpDbm: -105, notifyFallbackTo4G: true }
+
+    // 2 weak 5G SA samples on F50 Pro (MU3353)
+    engine.evaluate(snap(1000, { modelName: 'MU3353', networkGen: '5G SA', rsrpDbm: -112, signalBar: 1 }), s)
+    engine.evaluate(snap(2000, { modelName: 'MU3353', networkGen: '5G SA', rsrpDbm: -112, signalBar: 1 }), s)
+
+    // Switch to V50 on 4G weak signal -> must NOT inherit weak-signal count or 5G fallback history
+    const v1 = engine.evaluate(
+      snap(3000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -112, signalBar: null }),
+      s
+    )
+    assert.equal(v1.activeAlerts.length, 0)
+    const v2 = engine.evaluate(
+      snap(4000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -112, signalBar: null }),
+      s
+    )
+    assert.equal(v2.activeAlerts.length, 0)
+
+    // 3rd consecutive V50 weak sample -> triggers weak-signal with V50 tag, still no 4G fallback
+    const v3 = engine.evaluate(
+      snap(5000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -112, signalBar: null }),
+      s
+    )
+    assert.deepEqual(
+      v3.activeAlerts.map((a) => a.kind),
+      ['weak-signal']
+    )
+    assert.equal(v3.primaryAlert?.shortLabel, '⚠ V50 弱信号')
+    assert.ok(!v3.primaryAlert?.detail.includes('/ --'))
+
+    // Switch back from V50 (with active weak-signal) to F50 Pro -> resets active alert and streak
+    const f1 = engine.evaluate(
+      snap(6000, { modelName: 'MU3353', networkGen: '4G', rsrpDbm: -112, signalBar: 1 }),
+      s
+    )
+    assert.equal(f1.activeAlerts.length, 0)
+  })
+
+  it('handles V50 weak-signal recovery, false-online, and cellular-disconnected alerts', () => {
+    const engine = new AlertEngine()
+    const s = { ...DEFAULT_SETTINGS, debounceCount: 2, minRsrpDbm: -105 }
+
+    // V50 weak-signal without signalBar triggers and recovers purely on rsrpDbm
+    engine.evaluate(snap(1000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -110, signalBar: null }), s)
+    const weak = engine.evaluate(
+      snap(2000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -108, signalBar: null }),
+      s
+    )
+    assert.equal(weak.primaryAlert?.kind, 'weak-signal')
+    assert.equal(weak.primaryAlert?.shortLabel, '⚠ V50 弱信号')
+
+    const recovered = engine.evaluate(
+      snap(3000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -76, signalBar: null }),
+      s
+    )
+    assert.equal(recovered.activeAlerts.length, 0)
+
+    // V50 false-online
+    engine.evaluate(
+      snap(4000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -76, signalBar: null, internetReachable: false }),
+      s
+    )
+    const stall = engine.evaluate(
+      snap(5000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -76, signalBar: null, internetReachable: false }),
+      s
+    )
+    assert.equal(stall.primaryAlert?.kind, 'false-online')
+    assert.equal(stall.primaryAlert?.shortLabel, '⚠ V50 假在线')
+    assert.match(stall.primaryAlert?.detail ?? '', /V50/)
+
+    // V50 cellular-disconnected
+    engine.evaluate(
+      snap(6000, {
+        modelName: 'V50',
+        networkGen: '5G',
+        rsrpDbm: -76,
+        signalBar: null,
+        pppStatus: 'disconnected',
+        internetReachable: null
+      }),
+      s
+    )
+    const disconn = engine.evaluate(
+      snap(7000, {
+        modelName: 'V50',
+        networkGen: '5G',
+        rsrpDbm: -76,
+        signalBar: null,
+        pppStatus: 'disconnected',
+        internetReachable: null
+      }),
+      s
+    )
+    assert.equal(disconn.primaryAlert?.kind, 'cellular-disconnected')
+    assert.equal(disconn.primaryAlert?.shortLabel, '⚠ V50 断网')
+  })
+
+  it('notifies 5G -> 4G fallback once per 5G session even across cooldown and setting toggle', () => {
+    const engine = new AlertEngine()
+    const enabled = { ...DEFAULT_SETTINGS, notifyFallbackTo4G: true, cooldownMin: 10 }
+    const disabled = { ...DEFAULT_SETTINGS, notifyFallbackTo4G: false, cooldownMin: 10 }
+
+    // V50 starts on generic 5G, then falls back to 4G
+    engine.evaluate(snap(0, { modelName: 'V50', networkGen: '5G', rsrpDbm: -76, signalBar: null }), enabled)
+    engine.evaluate(snap(20_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }), enabled)
+    const first = engine.evaluate(
+      snap(40_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    assert.equal(first.primaryAlert?.kind, 'fallback-4g')
+    assert.equal(first.newlyTriggeredToNotify.length, 1)
+
+    // Still on 4G past 10-minute cooldown -> MUST NOT notify again
+    const pastCooldown = engine.evaluate(
+      snap(40_000 + 11 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    assert.equal(pastCooldown.primaryAlert?.kind, 'fallback-4g')
+    assert.equal(pastCooldown.newlyTriggeredToNotify.length, 0)
+
+    // Toggling notifyFallbackTo4G off and back on while still on 4G -> MUST NOT notify again
+    engine.evaluate(
+      snap(40_000 + 12 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      disabled
+    )
+    engine.evaluate(
+      snap(40_000 + 13 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    const afterToggle = engine.evaluate(
+      snap(40_000 + 14 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    assert.equal(afterToggle.primaryAlert?.kind, 'fallback-4g')
+    assert.equal(afterToggle.newlyTriggeredToNotify.length, 0)
+
+    // Recover to 5G, then fall back to 4G again -> allows next notification
+    engine.evaluate(
+      snap(40_000 + 15 * 60_000, { modelName: 'V50', networkGen: '5G', rsrpDbm: -76, signalBar: null }),
+      enabled
+    )
+    engine.evaluate(
+      snap(40_000 + 16 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    const secondFallback = engine.evaluate(
+      snap(40_000 + 17 * 60_000, { modelName: 'V50', networkGen: '4G', rsrpDbm: -90, signalBar: null }),
+      enabled
+    )
+    assert.equal(secondFallback.primaryAlert?.kind, 'fallback-4g')
+    assert.equal(secondFallback.newlyTriggeredToNotify.length, 1)
+  })
 })

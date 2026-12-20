@@ -289,4 +289,70 @@ describe('MonitorScheduler', () => {
     assert.equal(state.lastErrorCode, 'timeout')
     scheduler.stop()
   })
+
+  it('clears history buffer when switching between MU3353 and V50 devices', async () => {
+    let clock = 700_000
+    let activeModel: 'MU3353' | 'V50' = 'MU3353'
+    const timer: { tick: (() => void) | null } = { tick: null }
+
+    const scheduler = new MonitorScheduler(
+      { ...DEFAULT_SETTINGS, pollIntervalSec: 10 },
+      {
+        now: () => clock,
+        setTimer: (fn) => {
+          timer.tick = fn
+          return 1
+        },
+        clearTimer: () => {},
+        fetchStatus: async (_gw, _sig, nowMs) => ({
+          ok: true,
+          snapshot: {
+            ...makeSnapshot(nowMs),
+            modelName: activeModel,
+            rsrpDbm: activeModel === 'MU3353' ? -91 : -76,
+            networkGen: activeModel === 'MU3353' ? '5G SA' : '5G',
+            signalBar: activeModel === 'MU3353' ? 4 : null
+          }
+        }),
+        probeInternet: async () => ({
+          reachable: true,
+          latencyMs: 20,
+          statusCode: 204,
+          errorCode: null,
+          error: null,
+          aborted: false
+        }),
+        onUpdate: () => {}
+      }
+    )
+
+    scheduler.start()
+    await new Promise((r) => setTimeout(r, 0))
+    clock += 10_000
+    timer.tick?.()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(scheduler.getState().history.length, 2)
+    assert.equal(scheduler.getState().snapshot?.modelName, 'MU3353')
+
+    // Switch to V50 -> old MU3353 history cleared, only new V50 sample kept
+    activeModel = 'V50'
+    clock += 10_000
+    timer.tick?.()
+    await new Promise((r) => setTimeout(r, 0))
+    const v50State = scheduler.getState()
+    assert.equal(v50State.snapshot?.modelName, 'V50')
+    assert.equal(v50State.history.length, 1)
+    assert.equal(v50State.history[0].rsrpDbm, -76)
+
+    // Switch back to MU3353 -> V50 history cleared
+    activeModel = 'MU3353'
+    clock += 10_000
+    timer.tick?.()
+    await new Promise((r) => setTimeout(r, 0))
+    const backState = scheduler.getState()
+    assert.equal(backState.snapshot?.modelName, 'MU3353')
+    assert.equal(backState.history.length, 1)
+    assert.equal(backState.history[0].rsrpDbm, -91)
+    scheduler.stop()
+  })
 })

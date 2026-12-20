@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-A lightweight, zero-login **Orca IDE** plugin (`wsiscool.f50-pro-monitor`) for monitoring **ZTE F50 Pro (`MU3353`)** 5G portable Wi-Fi hotspots. Designed for travel and shielded workshop environments, it replaces keeping `http://192.168.0.1` open in a browser tab (which polls every 1–2s and drains power bank battery by preventing CPU sleep).
+A lightweight, zero-login **Orca IDE** plugin (`wsiscool.f50-pro-monitor`) for monitoring **ZTE F50 Pro (`MU3353`)** and **ZTE V50 (`V50`)** 5G portable Wi-Fi hotspots. Designed for travel and shielded workshop environments, it replaces keeping `http://192.168.0.1` open in a browser tab (which polls every 1–2s and drains power bank battery by preventing CPU sleep).
 
 ## Features
 
@@ -17,8 +17,10 @@ A lightweight, zero-login **Orca IDE** plugin (`wsiscool.f50-pro-monitor`) for m
 
 ## Supported Hardware & Scope
 
-- **Tested Device & Firmware**: ZTE F50 Pro (`MU3353`) / `BD_CNMU3353V1.0.0B12`.
-- **Unauthenticated Scope (V1)**: This device has no internal battery, so `battery_temp` is hardcoded to `"30"` by the firmware, while real thermal sensors (`ThermSensorTemp_0`, `wifi_chip_temp`) and live throughput require admin authentication. V1 intentionally displays only verified real-time unauthenticated telemetry.
+- **Tested Devices & Firmware**:
+  - **ZTE F50 Pro (`MU3353`)** / `BD_CNMU3353V1.0.0B12`
+  - **ZTE V50 (`V50`)** / `V50_V1.0.0B27` (unauthenticated endpoint returns `model_name`, `wa_inner_version`, `network_provider`, `network_type: "5G"`, `ppp_status`, and real `Z5g_rsrp`; omits `signalbar` and `simcard_roam`, which the UI adapts gracefully from RSRP)
+- **Unauthenticated Scope (V1)**: Real thermal sensors and live throughput require admin authentication. V1 intentionally displays only verified real-time unauthenticated telemetry.
 
 ## Installation
 

@@ -44,15 +44,51 @@ export function formatProviderName(raw: string, locale: ResolvedLocale): string 
   return trimmed
 }
 
+export function formatDeviceName(modelName?: string | null): string {
+  const norm = typeof modelName === 'string' ? modelName.trim().toUpperCase() : ''
+  if (!norm) return 'F50 Pro / V50'
+  if (norm === 'MU3353') return 'F50 Pro'
+  if (norm === 'V50') return 'V50'
+  return modelName!.trim()
+}
+
+export function formatDeviceShortTag(modelName?: string | null): string {
+  const norm = typeof modelName === 'string' ? modelName.trim().toUpperCase() : ''
+  if (!norm || norm === 'MU3353') return 'F50'
+  if (norm === 'V50') return 'V50'
+  return modelName!.trim()
+}
+
+export function formatDeviceFullLabel(
+  modelName: string | null | undefined,
+  firmwareVersion: string | null | undefined,
+  locale: ResolvedLocale
+): string {
+  const brand = locale === 'zh-CN' ? '中兴' : 'ZTE'
+  const norm = typeof modelName === 'string' ? modelName.trim().toUpperCase() : ''
+  const fw = typeof firmwareVersion === 'string' ? firmwareVersion.trim() : ''
+  const base =
+    norm === 'MU3353'
+      ? `${brand} F50 Pro (MU3353)`
+      : norm === 'V50'
+        ? `${brand} V50`
+        : norm
+          ? `${brand} ${modelName!.trim()}`
+          : `${brand} F50 Pro / V50`
+  return fw ? `${base} ${fw}` : base
+}
+
 export function formatRoamName(raw: string, locale: ResolvedLocale): string {
   const norm = raw.trim().toLowerCase()
-  if (!norm || norm === 'home') return locale === 'zh-CN' ? '本地' : 'Home'
+  if (!norm) return ''
+  if (norm === 'home') return locale === 'zh-CN' ? '本地' : 'Home'
   if (norm === 'roam' || norm === 'roaming') return locale === 'zh-CN' ? '漫游' : 'Roaming'
   return raw.trim()
 }
 
 export function formatShortNetworkGen(snapshot: DeviceSnapshot, locale: ResolvedLocale): string {
   switch (snapshot.networkGen) {
+    case '5G':
     case '5G SA':
     case '5G NSA':
       return '5G'
@@ -63,6 +99,60 @@ export function formatShortNetworkGen(snapshot: DeviceSnapshot, locale: Resolved
     default:
       return snapshot.networkTypeRaw || '--'
   }
+}
+
+export interface SignalPresentation {
+  label: string
+  level: 'ok' | 'warn' | 'err'
+  displayBars: number
+  isEstimatedBars: boolean
+}
+
+export function evaluateSignalPresentation(
+  snap: Pick<DeviceSnapshot, 'rsrpDbm' | 'signalBar'>,
+  ui: Pick<UiStrings, 'signalExcellent' | 'signalGood' | 'signalFair' | 'signalPoor' | 'unknown'>
+): SignalPresentation {
+  if (snap.rsrpDbm !== null && Number.isFinite(snap.rsrpDbm)) {
+    let label: string
+    let level: 'ok' | 'warn' | 'err'
+    let estimatedBars: number
+    if (snap.rsrpDbm >= -85) {
+      label = ui.signalExcellent
+      level = 'ok'
+      estimatedBars = 5
+    } else if (snap.rsrpDbm >= -95) {
+      label = ui.signalGood
+      level = 'ok'
+      estimatedBars = 4
+    } else if (snap.rsrpDbm >= -104) {
+      label = ui.signalFair
+      level = 'warn'
+      estimatedBars = 3
+    } else if (snap.rsrpDbm >= -112) {
+      label = ui.signalPoor
+      level = 'err'
+      estimatedBars = 2
+    } else {
+      label = ui.signalPoor
+      level = 'err'
+      estimatedBars = 1
+    }
+
+    if (snap.signalBar !== null && Number.isFinite(snap.signalBar)) {
+      return { label, level, displayBars: snap.signalBar, isEstimatedBars: false }
+    }
+    return { label, level, displayBars: estimatedBars, isEstimatedBars: true }
+  }
+
+  if (snap.signalBar !== null && Number.isFinite(snap.signalBar)) {
+    const level: 'ok' | 'warn' | 'err' =
+      snap.signalBar >= 4 ? 'ok' : snap.signalBar >= 2 ? 'warn' : 'err'
+    const label =
+      snap.signalBar >= 4 ? ui.signalGood : snap.signalBar >= 2 ? ui.signalFair : ui.signalPoor
+    return { label, level, displayBars: snap.signalBar, isEstimatedBars: false }
+  }
+
+  return { label: ui.unknown, level: 'warn', displayBars: 0, isEstimatedBars: false }
 }
 
 export function formatSafeErrorCategory(code: string | null, locale: ResolvedLocale): string {
@@ -98,11 +188,13 @@ export interface UiStrings {
   syncingState: string
   pausedTitle: string
   pausedDesc: string
-  offlineTitle: string
-  offlineDesc: string
-  connectingTitle: string
+  offlineTitle: (device: string) => string
+  offlineDesc: (device: string) => string
+  connectingTitle: (device: string) => string
   connectingDesc: string
   metricSignalBars: string
+  metricSignalQuality: string
+  signalFromRsrpHint: string
   metricInternet: string
   trendTitle: string
   trendMin: string
@@ -135,14 +227,14 @@ export interface UiStrings {
   noticeRefreshFailed: (msg: string) => string
   noticeActionFailed: (msg: string) => string
   footerUpdated: (time: string, sec: number) => string
-  footerPaused: string
-  footerOffline: (sec: number) => string
-  footerConnecting: string
-  diagHeader: (time: string) => string
+  footerPaused: (device: string) => string
+  footerOffline: (device: string, sec: number) => string
+  footerConnecting: (device: string) => string
+  diagHeader: (device: string, time: string) => string
   diagMode: (mode: string) => string
   diagModel: (model: string, fw: string) => string
   diagNetwork: (provider: string, gen: string, roam: string) => string
-  diagSignal: (rsrp: string, bar: string) => string
+  diagSignal: (rsrp: string, bar: string | null) => string
   diagPpp: (ppp: string) => string
   diagProbe: (text: string) => string
   diagDeviceState: (text: string) => string
@@ -171,11 +263,13 @@ const ZH_STRINGS: UiStrings = {
   syncingState: '正在同步状态…',
   pausedTitle: '监控已暂停',
   pausedDesc: '后台轮询已暂停，可随时恢复。',
-  offlineTitle: 'F50 Pro 已离线',
-  offlineDesc: '未连接到 F50 Pro 随身 Wi-Fi，连入后自动恢复。',
-  connectingTitle: '正在连接 F50 Pro…',
+  offlineTitle: (device) => `${device} 已离线`,
+  offlineDesc: (device) => `未连接到 ${device} 随身 Wi-Fi，连入后自动恢复。`,
+  connectingTitle: (device) => `正在连接 ${device}…`,
   connectingDesc: '正在直连 192.168.0.1…',
   metricSignalBars: '信号格数',
+  metricSignalQuality: '信号质量',
+  signalFromRsrpHint: '基于 RSRP',
   metricInternet: '外网连通',
   trendTitle: '信号趋势（30 分钟）',
   trendMin: '低',
@@ -208,14 +302,15 @@ const ZH_STRINGS: UiStrings = {
   noticeRefreshFailed: (msg) => `刷新失败：${msg}`,
   noticeActionFailed: (msg) => `操作失败：${msg}`,
   footerUpdated: (time, sec) => `更新于 ${time} · ${sec}s`,
-  footerPaused: 'MU3353 · 已暂停',
-  footerOffline: (sec) => `MU3353 · ${sec}s 探测`,
-  footerConnecting: 'MU3353 · 连接中',
-  diagHeader: (time) => `[F50 Pro 诊断摘要] ${time}`,
+  footerPaused: (device) => `${device} · 已暂停`,
+  footerOffline: (device, sec) => `${device} · ${sec}s 探测`,
+  footerConnecting: (device) => `${device} · 连接中`,
+  diagHeader: (device, time) => `[${device} 诊断摘要] ${time}`,
   diagMode: (mode) => `运行模式: ${mode}`,
   diagModel: (model, fw) => `设备型号: ${model} (${fw})`,
-  diagNetwork: (provider, gen, roam) => `网络制式: ${provider} · ${gen} (${roam})`,
-  diagSignal: (rsrp, bar) => `信号强度: ${rsrp} / ${bar}`,
+  diagNetwork: (provider, gen, roam) =>
+    roam ? `网络制式: ${provider} · ${gen} (${roam})` : `网络制式: ${provider} · ${gen}`,
+  diagSignal: (rsrp, bar) => (bar ? `信号强度: ${rsrp} / ${bar}` : `信号强度: ${rsrp}`),
   diagPpp: (ppp) => `蜂窝拨号: ${ppp}`,
   diagProbe: (text) => `外网探活: ${text}`,
   diagDeviceState: (text) => `设备状态: ${text}`,
@@ -245,11 +340,13 @@ const EN_STRINGS: UiStrings = {
   syncingState: 'Syncing status…',
   pausedTitle: 'Monitoring Paused',
   pausedDesc: 'Background polling is paused. Resume anytime.',
-  offlineTitle: 'F50 Pro Offline',
-  offlineDesc: 'Not connected to F50 Pro hotspot. Auto-resumes once connected.',
-  connectingTitle: 'Connecting to F50 Pro…',
+  offlineTitle: (device) => `${device} Offline`,
+  offlineDesc: (device) => `Not connected to ${device} hotspot. Auto-resumes once connected.`,
+  connectingTitle: (device) => `Connecting to ${device}…`,
   connectingDesc: 'Connecting directly to 192.168.0.1…',
   metricSignalBars: 'Signal Bars',
+  metricSignalQuality: 'Signal Quality',
+  signalFromRsrpHint: 'From RSRP',
   metricInternet: 'Internet',
   trendTitle: 'Signal Trend (30 min)',
   trendMin: 'Min',
@@ -282,14 +379,15 @@ const EN_STRINGS: UiStrings = {
   noticeRefreshFailed: (msg) => `Refresh failed: ${msg}`,
   noticeActionFailed: (msg) => `Action failed: ${msg}`,
   footerUpdated: (time, sec) => `Updated ${time} · ${sec}s`,
-  footerPaused: 'MU3353 · Paused',
-  footerOffline: (sec) => `MU3353 · ${sec}s probe`,
-  footerConnecting: 'MU3353 · Connecting',
-  diagHeader: (time) => `[F50 Pro Diagnostics] ${time}`,
+  footerPaused: (device) => `${device} · Paused`,
+  footerOffline: (device, sec) => `${device} · ${sec}s probe`,
+  footerConnecting: (device) => `${device} · Connecting`,
+  diagHeader: (device, time) => `[${device} Diagnostics] ${time}`,
   diagMode: (mode) => `Mode: ${mode}`,
   diagModel: (model, fw) => `Device: ${model} (${fw})`,
-  diagNetwork: (provider, gen, roam) => `Network: ${provider} · ${gen} (${roam})`,
-  diagSignal: (rsrp, bar) => `Signal: ${rsrp} / ${bar}`,
+  diagNetwork: (provider, gen, roam) =>
+    roam ? `Network: ${provider} · ${gen} (${roam})` : `Network: ${provider} · ${gen}`,
+  diagSignal: (rsrp, bar) => (bar ? `Signal: ${rsrp} / ${bar}` : `Signal: ${rsrp}`),
   diagPpp: (ppp) => `Cellular PPP: ${ppp}`,
   diagProbe: (text) => `Internet Probe: ${text}`,
   diagDeviceState: (text) => `Device State: ${text}`,

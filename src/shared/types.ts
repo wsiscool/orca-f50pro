@@ -4,7 +4,7 @@ export type ResolvedLocale = 'zh-CN' | 'en'
 
 export type PppStatus = 'connected' | 'disconnected' | 'connecting' | 'unknown'
 
-export type NetworkGeneration = '5G SA' | '5G NSA' | '4G' | 'NO_SERVICE' | 'UNKNOWN'
+export type NetworkGeneration = '5G' | '5G SA' | '5G NSA' | '4G' | 'NO_SERVICE' | 'UNKNOWN'
 
 export type SchedulerMode = 'online' | 'offline' | 'paused'
 

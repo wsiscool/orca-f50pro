@@ -1,4 +1,8 @@
-import { formatProviderName } from '../shared/i18n.ts'
+import {
+  formatDeviceName,
+  formatDeviceShortTag,
+  formatProviderName
+} from '../shared/i18n.ts'
 import type {
   ActiveAlert,
   AlertKind,
@@ -31,7 +35,7 @@ export interface AlertEvaluation {
 }
 
 function is5G(gen: DeviceSnapshot['networkGen']): boolean {
-  return gen === '5G SA' || gen === '5G NSA'
+  return gen === '5G' || gen === '5G SA' || gen === '5G NSA'
 }
 
 function buildLocalizedAlert(
@@ -42,8 +46,26 @@ function buildLocalizedAlert(
 ): ActiveAlert {
   const zh = locale === 'zh-CN'
   const provider = formatProviderName(snapshot.providerRaw, locale)
+  const deviceName = formatDeviceName(snapshot.modelName)
+  const deviceTag = formatDeviceShortTag(snapshot.modelName)
   const hasRsrp = snapshot.rsrpDbm !== null && Number.isFinite(snapshot.rsrpDbm)
   const hasBar = snapshot.signalBar !== null && Number.isFinite(snapshot.signalBar)
+  const signalTextZh =
+    hasRsrp && hasBar
+      ? `${snapshot.rsrpDbm} dBm / ${snapshot.signalBar} 格`
+      : hasRsrp
+        ? `${snapshot.rsrpDbm} dBm`
+        : hasBar
+          ? `${snapshot.signalBar} 格`
+          : '--'
+  const signalTextEn =
+    hasRsrp && hasBar
+      ? `${snapshot.rsrpDbm} dBm / ${snapshot.signalBar} bars`
+      : hasRsrp
+        ? `${snapshot.rsrpDbm} dBm`
+        : hasBar
+          ? `${snapshot.signalBar} bars`
+          : '--'
 
   switch (kind) {
     case 'cellular-disconnected':
@@ -52,18 +74,18 @@ function buildLocalizedAlert(
             kind,
             severity: 'danger',
             title: '蜂窝网络未连接',
-            detail: `当前拨号状态异常（${snapshot.pppStatusRaw || 'disconnected'}），设备未建立蜂窝数据连接。`,
+            detail: `当前拨号状态异常（${snapshot.pppStatusRaw || 'disconnected'}），${deviceName} 未建立蜂窝数据连接。`,
             advice: '请检查无尘车间屏蔽遮挡或稍候自动重连，极端弱网可考虑切卡或挪动设备位置。',
-            shortLabel: '⚠ F50 断网',
+            shortLabel: `⚠ ${deviceTag} 断网`,
             sinceTs
           }
         : {
             kind,
             severity: 'danger',
             title: 'Cellular Disconnected',
-            detail: `Cellular PPP is disconnected (${snapshot.pppStatusRaw || 'disconnected'}).`,
+            detail: `${deviceName} cellular PPP is disconnected (${snapshot.pppStatusRaw || 'disconnected'}).`,
             advice: 'Check signal shielding or move the hotspot to a clearer spot.',
-            shortLabel: '⚠ F50 No WAN',
+            shortLabel: `⚠ ${deviceTag} No WAN`,
             sinceTs
           }
 
@@ -73,18 +95,18 @@ function buildLocalizedAlert(
             kind,
             severity: 'danger',
             title: '疑似蜂窝假在线 / 断流',
-            detail: `F50 Pro 拨号显示已连接，但外网 204 探活连续失败（${snapshot.probeError ?? '无响应'}）。`,
+            detail: `${deviceName} 拨号显示已连接，但外网 204 探活连续失败（${snapshot.probeError ?? '无响应'}）。`,
             advice: '疑似蜂窝假在线断流（多网卡环境请确认路由出口），可等待看门狗自愈或手动重启设备。',
-            shortLabel: '⚠ F50 假在线',
+            shortLabel: `⚠ ${deviceTag} 假在线`,
             sinceTs
           }
         : {
             kind,
             severity: 'danger',
             title: 'Suspected Cellular Stall',
-            detail: 'Cellular PPP reports connected, but HTTP 204 internet probes repeatedly failed.',
+            detail: `${deviceName} cellular PPP reports connected, but HTTP 204 internet probes repeatedly failed.`,
             advice: 'Wait for the device watchdog to recover or restart the hotspot (verify egress on multi-NIC hosts).',
-            shortLabel: '⚠ F50 Stalled',
+            shortLabel: `⚠ ${deviceTag} Stalled`,
             sinceTs
           }
 
@@ -94,18 +116,18 @@ function buildLocalizedAlert(
             kind,
             severity: 'warning',
             title: '蜂窝信号极弱',
-            detail: `当前信号 ${hasRsrp ? `${snapshot.rsrpDbm} dBm` : '--'} / ${hasBar ? `${snapshot.signalBar} 格` : '--'}，低于设定阈值。`,
+            detail: `当前信号 ${signalTextZh}，低于设定阈值。`,
             advice: '弱信号会拉高基带发射功率导致充电宝掉电翻倍，建议移至高处、靠走道或玻璃窗位置。',
-            shortLabel: '⚠ F50 弱信号',
+            shortLabel: `⚠ ${deviceTag} 弱信号`,
             sinceTs
           }
         : {
             kind,
             severity: 'warning',
             title: 'Weak Cellular Signal',
-            detail: `Current signal ${hasRsrp ? `${snapshot.rsrpDbm} dBm` : '--'} / ${hasBar ? `${snapshot.signalBar} bars` : '--'} is below threshold.`,
+            detail: `Current signal ${signalTextEn} is below threshold.`,
             advice: 'Weak signal increases TX power and battery drain. Move the hotspot higher or near a window/aisle.',
-            shortLabel: '⚠ F50 Weak',
+            shortLabel: `⚠ ${deviceTag} Weak`,
             sinceTs
           }
 
@@ -115,18 +137,18 @@ function buildLocalizedAlert(
             kind,
             severity: 'info',
             title: '网络已回落至 4G',
-            detail: `设备已由 5G 平滑回落至 4G（${provider}）。`,
+            detail: `${deviceName} 已由 5G 平滑回落至 4G（${provider}）。`,
             advice: '车间铝合金对 5G 高频屏蔽较强，4G 低频穿透更稳妥，属正常回落。',
-            shortLabel: 'ℹ F50 4G回落',
+            shortLabel: `ℹ ${deviceTag} 4G回落`,
             sinceTs
           }
         : {
             kind,
             severity: 'info',
             title: 'Switched to 4G',
-            detail: `Cellular network fell back from 5G to 4G (${provider}).`,
+            detail: `${deviceName} cellular network fell back from 5G to 4G (${provider}).`,
             advice: 'Normal fallback when 5G high-band signal is shielded.',
-            shortLabel: 'ℹ F50 4G',
+            shortLabel: `ℹ ${deviceTag} 4G`,
             sinceTs
           }
   }
@@ -134,7 +156,9 @@ function buildLocalizedAlert(
 
 export class AlertEngine {
   private readonly rules = new Map<AlertKind, RuleState>()
+  private lastModelName: string | null = null
   private hasSeen5G = false
+  private fallbackNotifiedForCurrent5G = false
   private lastThresholds: { minRsrpDbm: number; minSignalBar: number } | null = null
 
   constructor() {
@@ -153,8 +177,17 @@ export class AlertEngine {
     nowMs: number = snapshot.ts,
     locale: ResolvedLocale = 'zh-CN'
   ): AlertEvaluation {
+    const modelKey = snapshot.modelName.trim().toUpperCase()
+    if (modelKey && this.lastModelName !== null && this.lastModelName !== modelKey) {
+      this.reset()
+    }
+    if (modelKey) {
+      this.lastModelName = modelKey
+    }
+
     if (is5G(snapshot.networkGen)) {
       this.hasSeen5G = true
+      this.fallbackNotifiedForCurrent5G = false
     }
     this.lastThresholds = {
       minRsrpDbm: settings.minRsrpDbm,
@@ -241,16 +274,20 @@ export class AlertEngine {
             : is5G(snapshot.networkGen)
               ? 'normal'
               : 'invalid'
+      const beforeNotifyCount = newlyTriggeredToNotify.length
       this.stepRule(
         'fallback-4g',
         fallbackEval,
         2,
         cooldownMs,
-        settings.notifyOnAlert,
+        settings.notifyOnAlert && !this.fallbackNotifiedForCurrent5G,
         nowMs,
         () => buildLocalizedAlert('fallback-4g', snapshot, nowMs, locale),
         newlyTriggeredToNotify
       )
+      if (newlyTriggeredToNotify.length > beforeNotifyCount) {
+        this.fallbackNotifiedForCurrent5G = true
+      }
     }
 
     const activeAlerts = this.getActiveAlerts()
@@ -350,7 +387,9 @@ export class AlertEngine {
   }
 
   reset(): void {
+    this.lastModelName = null
     this.hasSeen5G = false
+    this.fallbackNotifiedForCurrent5G = false
     this.lastThresholds = null
     for (const state of this.rules.values()) {
       state.consecutiveCount = 0
