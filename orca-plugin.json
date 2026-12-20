@@ -3,7 +3,7 @@
   "id": "f50-pro-monitor",
   "publisher": "wsiscool",
   "name": "F50 Pro 随身 Wi-Fi 监控",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "assets/icon.png",
   "description": "原生简体中文中兴 F50 Pro (MU3353) 状态监控插件：免登录低功耗直连采集、无尘车间弱网/疑似假在线告警与纯 SVG 信号趋势面板。",
   "license": "MIT",
