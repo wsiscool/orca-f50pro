@@ -1,0 +1,150 @@
+{
+  "manifestVersion": 2,
+  "id": "f50-pro-monitor",
+  "publisher": "wangshuo",
+  "name": "F50 Pro 随身 Wi-Fi 监控",
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "description": "原生简体中文中兴 F50 Pro (MU3353) 状态监控插件：免登录低功耗直连采集、无尘车间弱网/高温/疑似假在线告警与纯 SVG 趋势监控面板。",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "f50-monitor-panel",
+        "title": "F50 Pro 监控",
+        "entry": "panel/index.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "f50-status",
+        "text": "F50",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "中兴 F50 Pro (MU3353) 状态监控 — 点击查看摘要（趋势图见右侧「F50 Pro 监控」面板）",
+        "command": "f50.showStatus"
+      }
+    ],
+    "commands": [
+      {
+        "id": "f50.showStatus",
+        "title": "F50 Pro: 查看当前状态摘要"
+      },
+      {
+        "id": "f50.refresh",
+        "title": "F50 Pro: 立即刷新状态"
+      },
+      {
+        "id": "f50.togglePause",
+        "title": "F50 Pro: 暂停或恢复监控"
+      }
+    ],
+    "settings": [
+      {
+        "key": "gateway",
+        "title": "设备网关地址",
+        "description": "中兴 F50 Pro 管理后台地址，采集时自动绕过系统与 VPN 代理直连。",
+        "type": "string",
+        "default": "http://192.168.0.1"
+      },
+      {
+        "key": "pollIntervalSec",
+        "title": "轮询间隔（秒）",
+        "description": "在线状态下的采集周期，强制下限 10 秒以保护嵌入式 GoAhead 后台与续航。",
+        "type": "integer",
+        "default": 20,
+        "minimum": 10,
+        "maximum": 300
+      },
+      {
+        "key": "offlineBackoffSec",
+        "title": "离线退避周期（秒）",
+        "description": "未连接 F50 Pro 热点时的静默探测周期（60~120 秒）。",
+        "type": "integer",
+        "default": 90,
+        "minimum": 60,
+        "maximum": 120
+      },
+      {
+        "key": "probeUrl",
+        "title": "外网 204 探活地址",
+        "description": "用于应用层真实往返探活的 HTTP 204 端点（严格校验 204 状态码，规避 TUN 代理与门户页误判）。",
+        "type": "string",
+        "default": "http://connect.rom.miui.com/generate_204"
+      },
+      {
+        "key": "minRsrpDbm",
+        "title": "弱信号告警阈值（dBm）",
+        "description": "RSRP 持续低于等于该值时触发弱信号告警，并同步显示为趋势图参考线。",
+        "type": "integer",
+        "default": -105,
+        "minimum": -140,
+        "maximum": -60
+      },
+      {
+        "key": "minSignalBar",
+        "title": "弱信号格数阈值",
+        "description": "信号格数持续小于等于该值时触发弱信号告警（0~5）。",
+        "type": "integer",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 4
+      },
+      {
+        "key": "maxTempC",
+        "title": "高温告警阈值（°C）",
+        "description": "板载温度持续高于等于该值时触发高温告警，并同步显示为趋势图参考线。",
+        "type": "integer",
+        "default": 45,
+        "minimum": 35,
+        "maximum": 75
+      },
+      {
+        "key": "debounceCount",
+        "title": "告警防抖次数",
+        "description": "弱信号、断网与疑似假在线连续命中多少次采样后才触发告警。",
+        "type": "integer",
+        "default": 3,
+        "minimum": 1,
+        "maximum": 10
+      },
+      {
+        "key": "cooldownMin",
+        "title": "同类告警冷却时间（分钟）",
+        "description": "同一异常持续存在时，桌面通知的最小重复间隔。",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 120
+      },
+      {
+        "key": "notifyOnAlert",
+        "title": "启用桌面告警通知",
+        "description": "触发高温、弱信号或疑似假在线告警时弹出 Orca 桌面通知。",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyFallbackTo4G",
+        "title": "5G 回落 4G 提醒",
+        "description": "默认关闭（静默更新制式徽章，不变黄、不弹窗）；开启后稳定回落 4G 时温和提示。",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

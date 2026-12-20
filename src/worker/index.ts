@@ -1,0 +1,325 @@
+import type { Disposable, OrcaWorkerApi } from 'orca/worker'
+import '../protocol.ts'
+import {
+  DEFAULT_SETTINGS,
+  type ActiveAlert,
+  type DeviceSnapshot,
+  type HealthTone,
+  type MonitorStatePayload,
+  type PluginSettings
+} from '../shared/types.ts'
+import { AlertEngine } from './alert-engine.ts'
+import { fetchF50Status } from './f50-client.ts'
+import { probeInternet204 } from './net-probe.ts'
+import {
+  clampNumber,
+  MIN_POLL_INTERVAL_SEC,
+  MonitorScheduler,
+  OFFLINE_BACKOFF_MAX_SEC,
+  OFFLINE_BACKOFF_MIN_SEC,
+  type SchedulerUpdateEvent
+} from './scheduler.ts'
+
+const STATUS_BAR_ID = 'f50-status'
+
+let activeScheduler: MonitorScheduler | null = null
+let activeDisposers: Disposable[] = []
+
+function readInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10)
+  if (!Number.isFinite(n)) return fallback
+  return Math.round(clampNumber(n, min, max))
+}
+
+function readString(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback
+  const trimmed = raw.trim()
+  return trimmed || fallback
+}
+
+function readBool(raw: unknown, fallback: boolean): boolean {
+  return typeof raw === 'boolean' ? raw : fallback
+}
+
+function normalizeSettings(raw: Record<string, unknown> | undefined): PluginSettings {
+  if (!raw) return { ...DEFAULT_SETTINGS }
+  return {
+    gateway: readString(raw.gateway, DEFAULT_SETTINGS.gateway),
+    pollIntervalSec: readInt(raw.pollIntervalSec, DEFAULT_SETTINGS.pollIntervalSec, MIN_POLL_INTERVAL_SEC, 300),
+    offlineBackoffSec: readInt(
+      raw.offlineBackoffSec,
+      DEFAULT_SETTINGS.offlineBackoffSec,
+      OFFLINE_BACKOFF_MIN_SEC,
+      OFFLINE_BACKOFF_MAX_SEC
+    ),
+    probeUrl: readString(raw.probeUrl, DEFAULT_SETTINGS.probeUrl),
+    minRsrpDbm: readInt(raw.minRsrpDbm, DEFAULT_SETTINGS.minRsrpDbm, -140, -60),
+    minSignalBar: readInt(raw.minSignalBar, DEFAULT_SETTINGS.minSignalBar, 0, 4),
+    maxTempC: readInt(raw.maxTempC, DEFAULT_SETTINGS.maxTempC, 35, 75),
+    debounceCount: readInt(raw.debounceCount, DEFAULT_SETTINGS.debounceCount, 1, 10),
+    cooldownMin: readInt(raw.cooldownMin, DEFAULT_SETTINGS.cooldownMin, 1, 120),
+    notifyOnAlert: readBool(raw.notifyOnAlert, DEFAULT_SETTINGS.notifyOnAlert),
+    notifyFallbackTo4G: readBool(raw.notifyFallbackTo4G, DEFAULT_SETTINGS.notifyFallbackTo4G)
+  }
+}
+
+function shortNetworkGen(snapshot: DeviceSnapshot): string {
+  switch (snapshot.networkGen) {
+    case '5G SA':
+    case '5G NSA':
+      return '5G'
+    case '4G':
+      return '4G'
+    case 'NO_SERVICE':
+      return '无服务'
+    default:
+      return snapshot.networkTypeRaw || '--'
+  }
+}
+
+function buildStatusBarPayload(state: MonitorStatePayload): {
+  id: string
+  text: string
+  icon: 'activity' | 'warning' | 'error' | 'pause' | 'globe'
+  tone: HealthTone
+  tooltip: string
+} {
+  if (state.mode === 'paused') {
+    return {
+      id: STATUS_BAR_ID,
+      text: 'F50 已暂停',
+      icon: 'pause',
+      tone: 'neutral',
+      tooltip: '中兴 F50 Pro (MU3353) 监控已暂停\n可在右侧面板或命令面板恢复监控'
+    }
+  }
+
+  if (state.mode === 'offline' || !state.snapshot) {
+    return {
+      id: STATUS_BAR_ID,
+      text: 'F50 离线',
+      icon: 'globe',
+      tone: 'neutral',
+      tooltip: `中兴 F50 Pro (MU3353) 未连接\n退避探测周期：${state.settings.offlineBackoffSec}s\n状态：${state.lastError ?? '等待连入 F50 Pro 热点'}`
+    }
+  }
+
+  const snap = state.snapshot
+  const primary = state.primaryAlert
+  const parts: string[] = [`${snap.providerLabel} ${shortNetworkGen(snap)}`]
+  if (snap.rsrpDbm !== null) parts.push(`${snap.rsrpDbm}dBm`)
+  else if (snap.signalBar !== null) parts.push(`${snap.signalBar}格`)
+  if (snap.tempC !== null) parts.push(`${snap.tempC}°C`)
+
+  const text = primary ? primary.shortLabel : parts.join(' · ')
+  const icon: 'activity' | 'warning' | 'error' =
+    state.healthTone === 'danger'
+      ? 'error'
+      : state.healthTone === 'warning'
+        ? 'warning'
+        : 'activity'
+
+  // Stable tooltip without volatile per-poll timestamp so IPC deduplication works effectively
+  const internetLine =
+    snap.pppStatus === 'disconnected'
+      ? '蜂窝未拨号'
+      : snap.pppStatus === 'connecting'
+        ? '蜂窝拨号中'
+        : snap.internetReachable === true
+          ? '外网连通正常'
+          : snap.internetReachable === false
+            ? '外网 204 探活失败（疑似假在线）'
+            : '外网状态未知'
+
+  const tooltipLines = [
+    `设备：中兴 F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
+    `网络：${snap.providerLabel} · ${snap.networkGen}${snap.roamStatus ? ` (${snap.roamStatus})` : ''}`,
+    `信号：${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
+    `温度：${snap.tempC !== null ? `${snap.tempC}°C` : '--'}`,
+    `连通：${internetLine}`
+  ]
+  if (state.activeAlerts.length > 0) {
+    tooltipLines.push(`告警：${state.activeAlerts.map((a) => a.title).join('；')}`)
+  }
+
+  return {
+    id: STATUS_BAR_ID,
+    text,
+    icon,
+    tone: state.healthTone,
+    tooltip: tooltipLines.join('\n')
+  }
+}
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  let currentSettings = normalizeSettings((await orca.settings.get()) as Record<string, unknown> | undefined)
+  const alertEngine = new AlertEngine()
+
+  let activeAlerts: ActiveAlert[] = []
+  let primaryAlert: ActiveAlert | null = null
+  let healthTone: HealthTone = 'neutral'
+  let lastStatusBarKey = ''
+  let lastThrottledMessage: string | null = null
+
+  const buildStatePayload = (): MonitorStatePayload => {
+    const sched = scheduler.getState()
+    const effectiveTone: HealthTone =
+      sched.mode === 'paused' || sched.mode === 'offline' || !sched.snapshot ? 'neutral' : healthTone
+    return {
+      mode: sched.mode,
+      healthTone: effectiveTone,
+      snapshot: sched.snapshot,
+      history: sched.history,
+      activeAlerts: sched.mode === 'online' ? activeAlerts : [],
+      primaryAlert: sched.mode === 'online' ? primaryAlert : null,
+      settings: { ...currentSettings },
+      lastSuccessAt: sched.lastSuccessAt,
+      lastAttemptAt: sched.lastAttemptAt,
+      nextPollInSec: sched.nextPollInSec,
+      lastErrorCode: sched.lastErrorCode,
+      lastError: sched.lastError,
+      throttledMessage: lastThrottledMessage
+    }
+  }
+
+  const syncStatusBar = (state: MonitorStatePayload): void => {
+    const payload = buildStatusBarPayload(state)
+    const key = `${payload.text}|${payload.icon}|${payload.tone}|${payload.tooltip}`
+    if (key === lastStatusBarKey) return
+    lastStatusBarKey = key
+    void orca.host.call('statusBar.update', payload).catch((err) => {
+      orca.log(`statusBar.update failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+  }
+
+  const pushStateToPanels = (state: MonitorStatePayload): void => {
+    try {
+      orca.panels.post('state.updated', state)
+    } catch (err) {
+      orca.log(`panels.post failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const notifyAlerts = (alerts: ActiveAlert[]): void => {
+    for (const alert of alerts) {
+      void orca.host
+        .call('notifications.show', {
+          title: `F50 Pro：${alert.title}`,
+          body: `${alert.detail} ${alert.advice}`
+        })
+        .catch((err) => {
+          orca.log(`notifications.show failed: ${err instanceof Error ? err.message : String(err)}`)
+        })
+    }
+  }
+
+  const handleSchedulerUpdate = (event: SchedulerUpdateEvent): void => {
+    lastThrottledMessage = null
+    if (event.reason === 'sample' && event.snapshot) {
+      const evaluation = alertEngine.evaluate(event.snapshot, currentSettings, event.snapshot.ts)
+      activeAlerts = evaluation.activeAlerts
+      primaryAlert = evaluation.primaryAlert
+      healthTone = evaluation.healthTone
+      notifyAlerts(evaluation.newlyTriggeredToNotify)
+    } else if (event.reason === 'offline') {
+      healthTone = 'neutral'
+    } else if (event.reason === 'settings') {
+      const recomputed = alertEngine.recomputeForSettings(event.snapshot, currentSettings)
+      activeAlerts = recomputed.activeAlerts
+      primaryAlert = recomputed.primaryAlert
+      healthTone = event.snapshot ? recomputed.healthTone : 'neutral'
+    }
+
+    const state = buildStatePayload()
+    syncStatusBar(state)
+    pushStateToPanels(state)
+  }
+
+  const scheduler = new MonitorScheduler(currentSettings, {
+    fetchStatus: (gateway, signal, nowMs) => fetchF50Status({ gateway, timeoutMs: 4000, signal, nowMs }),
+    probeInternet: (probeUrl, signal) => probeInternet204({ url: probeUrl, timeoutMs: 3000, signal }),
+    onUpdate: handleSchedulerUpdate
+  })
+  activeScheduler = scheduler
+
+  activeDisposers = [
+    orca.settings.onDidChange(async () => {
+      const raw = (await orca.settings.get()) as Record<string, unknown> | undefined
+      currentSettings = normalizeSettings(raw)
+      scheduler.updateSettings(currentSettings)
+    }),
+
+    orca.panels.handle('panel.getState', () => buildStatePayload()),
+
+    orca.panels.handle('panel.refresh', async () => {
+      const res = await scheduler.triggerManualRefresh()
+      lastThrottledMessage = res.throttled
+        ? res.retryAfterSec > 0
+          ? `距离上次采集不足 10 秒，已沿用最新快照（约 ${res.retryAfterSec} 秒后可再次刷新）`
+          : '监控已暂停，请先恢复监控后再刷新'
+        : null
+      const state = buildStatePayload()
+      if (res.throttled) {
+        pushStateToPanels(state)
+      }
+      return {
+        throttled: res.throttled,
+        retryAfterSec: res.retryAfterSec,
+        state
+      }
+    }),
+
+    orca.panels.handle('panel.togglePause', () => {
+      scheduler.togglePause()
+      return buildStatePayload()
+    }),
+
+    orca.commands.register('f50.showStatus', async () => {
+      const state = buildStatePayload()
+      const summary = buildStatusBarPayload(state)
+      const body = `${summary.tooltip}\n提示：可在右侧边栏打开「F50 Pro 监控」查看趋势图`
+      await orca.host
+        .call('notifications.show', {
+          title: `F50 Pro：${summary.text}`,
+          body
+        })
+        .catch((err) => {
+          orca.log(`showStatus notification failed: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      return `${summary.text}\n${body}`
+    }),
+
+    orca.commands.register('f50.refresh', async () => {
+      const res = await scheduler.triggerManualRefresh()
+      if (res.throttled) {
+        return res.retryAfterSec > 0
+          ? `已节流：请 ${res.retryAfterSec} 秒后再刷新（最小间隔 10 秒）`
+          : '监控当前已暂停'
+      }
+      const state = buildStatePayload()
+      return `刷新完成：${buildStatusBarPayload(state).text}`
+    }),
+
+    orca.commands.register('f50.togglePause', () => {
+      const mode = scheduler.togglePause()
+      return mode === 'paused' ? 'F50 Pro 监控已暂停' : 'F50 Pro 监控已恢复'
+    })
+  ]
+
+  syncStatusBar(buildStatePayload())
+  scheduler.start()
+  orca.log('F50 Pro monitor worker activated')
+}
+
+export async function deactivate(): Promise<void> {
+  activeScheduler?.stop()
+  activeScheduler = null
+  for (const d of activeDisposers) {
+    try {
+      d.dispose()
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+  activeDisposers = []
+}

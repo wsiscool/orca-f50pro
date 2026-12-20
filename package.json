@@ -1,0 +1,22 @@
+{
+  "name": "orca-f50pro",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "原生简体中文中兴 F50 Pro (MU3353) Orca 随身 Wi-Fi 状态监控插件：免登录低功耗采集、无尘车间弱网/高温/假在线告警与纯 SVG 趋势面板",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "preact": "^10.26.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}
