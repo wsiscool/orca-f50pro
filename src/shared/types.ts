@@ -1,3 +1,7 @@
+export type LanguageSetting = 'auto' | 'zh-CN' | 'en'
+
+export type ResolvedLocale = 'zh-CN' | 'en'
+
 export type PppStatus = 'connected' | 'disconnected' | 'connecting' | 'unknown'
 
 export type NetworkGeneration = '5G SA' | '5G NSA' | '4G' | 'NO_SERVICE' | 'UNKNOWN'
@@ -15,6 +19,7 @@ export type AlertKind =
 export type AlertSeverity = 'warning' | 'danger' | 'info'
 
 export interface PluginSettings {
+  language: LanguageSetting
   gateway: string
   pollIntervalSec: number
   offlineBackoffSec: number
@@ -28,6 +33,7 @@ export interface PluginSettings {
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+  language: 'auto',
   gateway: 'http://192.168.0.1',
   pollIntervalSec: 20,
   offlineBackoffSec: 90,
@@ -82,6 +88,7 @@ export interface ActiveAlert {
 }
 
 export interface MonitorStatePayload {
+  locale: ResolvedLocale
   mode: SchedulerMode
   healthTone: HealthTone
   snapshot: DeviceSnapshot | null

@@ -1,4 +1,4 @@
-import type { MonitorStatePayload } from './shared/types.ts'
+import type { LanguageSetting, MonitorStatePayload } from './shared/types.ts'
 
 declare module 'orca' {
   export interface PluginRequests {
@@ -16,6 +16,10 @@ declare module 'orca' {
     }
     'panel.togglePause': {
       input?: Record<string, never>
+      output: MonitorStatePayload
+    }
+    'panel.setLanguage': {
+      input: { language: LanguageSetting }
       output: MonitorStatePayload
     }
   }

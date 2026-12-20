@@ -550,6 +550,12 @@ textarea {
   color: var(--f50-text-dim);
 }
 
+.f50-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .f50-link-btn {
   padding: 0;
   border: none;

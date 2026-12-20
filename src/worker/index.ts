@@ -4,12 +4,20 @@ import { join } from 'node:path'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 import '../protocol.ts'
 import {
+  formatProviderName,
+  formatRoamName,
+  formatSafeErrorCategory,
+  formatShortNetworkGen,
+  resolveLocale
+} from '../shared/i18n.ts'
+import {
   DEFAULT_SETTINGS,
   type ActiveAlert,
-  type DeviceSnapshot,
   type HealthTone,
+  type LanguageSetting,
   type MonitorStatePayload,
-  type PluginSettings
+  type PluginSettings,
+  type ResolvedLocale
 } from '../shared/types.ts'
 import { AlertEngine } from './alert-engine.ts'
 import { fetchF50Status } from './f50-client.ts'
@@ -95,9 +103,15 @@ function readBool(raw: unknown, fallback: boolean): boolean {
   return typeof raw === 'boolean' ? raw : fallback
 }
 
+function readLanguage(raw: unknown): LanguageSetting {
+  if (raw === 'zh-CN' || raw === 'en' || raw === 'auto') return raw
+  return DEFAULT_SETTINGS.language
+}
+
 function normalizeSettings(raw: Record<string, unknown> | undefined): PluginSettings {
   if (!raw) return { ...DEFAULT_SETTINGS }
   return {
+    language: readLanguage(raw.language),
     gateway: readString(raw.gateway, DEFAULT_SETTINGS.gateway),
     pollIntervalSec: readInt(raw.pollIntervalSec, DEFAULT_SETTINGS.pollIntervalSec, MIN_POLL_INTERVAL_SEC, 300),
     offlineBackoffSec: readInt(
@@ -116,20 +130,6 @@ function normalizeSettings(raw: Record<string, unknown> | undefined): PluginSett
   }
 }
 
-function shortNetworkGen(snapshot: DeviceSnapshot): string {
-  switch (snapshot.networkGen) {
-    case '5G SA':
-    case '5G NSA':
-      return '5G'
-    case '4G':
-      return '4G'
-    case 'NO_SERVICE':
-      return '无服务'
-    default:
-      return snapshot.networkTypeRaw || '--'
-  }
-}
-
 function buildStatusBarPayload(state: MonitorStatePayload): {
   id: string
   text: string
@@ -137,31 +137,44 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
   tone: HealthTone
   tooltip: string
 } {
+  const locale = state.locale
+  const zh = locale === 'zh-CN'
+
   if (state.mode === 'paused') {
     return {
       id: STATUS_BAR_ID,
-      text: 'F50 已暂停',
+      text: zh ? 'F50 已暂停' : 'F50 Paused',
       icon: 'pause',
       tone: 'neutral',
-      tooltip: '中兴 F50 Pro (MU3353) 监控已暂停\n可在右侧面板或命令面板恢复监控'
+      tooltip: zh
+        ? '中兴 F50 Pro (MU3353) 监控已暂停\n点击打开右侧「F50 Pro 监控」面板恢复'
+        : 'ZTE F50 Pro (MU3353) monitoring is paused\nClick to open the F50 Pro Monitor panel'
     }
   }
 
   if (state.mode === 'offline' || !state.snapshot) {
+    const errText = state.lastErrorCode
+      ? formatSafeErrorCategory(state.lastErrorCode, locale)
+      : zh
+        ? '等待连入 F50 Pro 热点'
+        : 'Waiting for F50 Pro hotspot'
     return {
       id: STATUS_BAR_ID,
-      text: 'F50 离线',
+      text: zh ? 'F50 离线' : 'F50 Offline',
       icon: 'globe',
       tone: 'neutral',
-      tooltip: `中兴 F50 Pro (MU3353) 未连接\n退避探测周期：${state.settings.offlineBackoffSec}s\n状态：${state.lastError ?? '等待连入 F50 Pro 热点'}`
+      tooltip: zh
+        ? `中兴 F50 Pro (MU3353) 未连接\n退避探测周期：${state.settings.offlineBackoffSec}s\n状态：${errText}`
+        : `ZTE F50 Pro (MU3353) offline\nBackoff probe: ${state.settings.offlineBackoffSec}s\nStatus: ${errText}`
     }
   }
 
   const snap = state.snapshot
   const primary = state.primaryAlert
-  const parts: string[] = [`${snap.providerLabel} ${shortNetworkGen(snap)}`]
+  const provider = formatProviderName(snap.providerRaw, locale)
+  const parts: string[] = [`${provider} ${formatShortNetworkGen(snap, locale)}`]
   if (snap.rsrpDbm !== null) parts.push(`${snap.rsrpDbm}dBm`)
-  else if (snap.signalBar !== null) parts.push(`${snap.signalBar}格`)
+  else if (snap.signalBar !== null) parts.push(zh ? `${snap.signalBar}格` : `${snap.signalBar}/5`)
 
   const text = primary ? primary.shortLabel : parts.join(' · ')
   const icon: 'activity' | 'warning' | 'error' =
@@ -174,23 +187,46 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
   // Stable tooltip without volatile per-poll timestamp so IPC deduplication works effectively
   const internetLine =
     snap.pppStatus === 'disconnected'
-      ? '蜂窝未拨号'
+      ? zh
+        ? '蜂窝未拨号'
+        : 'Cellular disconnected'
       : snap.pppStatus === 'connecting'
-        ? '蜂窝拨号中'
+        ? zh
+          ? '蜂窝拨号中'
+          : 'Cellular connecting'
         : snap.internetReachable === true
-          ? '外网连通正常'
+          ? zh
+            ? '外网连通正常'
+            : 'Internet reachable (HTTP 204)'
           : snap.internetReachable === false
-            ? '外网 204 探活失败（疑似假在线）'
-            : '外网状态未知'
+            ? zh
+              ? '外网 204 探活失败（疑似假在线）'
+              : 'HTTP 204 probe failed (suspected stall)'
+            : zh
+              ? '外网状态未知'
+              : 'Internet status unknown'
 
-  const tooltipLines = [
-    `设备：中兴 F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
-    `网络：${snap.providerLabel} · ${snap.networkGen}${snap.roamStatus ? ` (${snap.roamStatus})` : ''}`,
-    `信号：${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
-    `连通：${internetLine}`
-  ]
+  const roam = formatRoamName(snap.roamStatus, locale)
+  const tooltipLines = zh
+    ? [
+        `设备：中兴 F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
+        `网络：${provider} · ${snap.networkGen} (${roam})`,
+        `信号：${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar} 格` : '--'}`,
+        `连通：${internetLine}`
+      ]
+    : [
+        `Device: ZTE F50 Pro (${snap.modelName}) ${snap.firmwareVersion}`.trim(),
+        `Network: ${provider} · ${snap.networkGen} (${roam})`,
+        `Signal: ${snap.rsrpDbm !== null ? `${snap.rsrpDbm} dBm` : '--'} / ${snap.signalBar !== null ? `${snap.signalBar}/5 bars` : '--'}`,
+        `Internet: ${internetLine}`
+      ]
+
   if (state.activeAlerts.length > 0) {
-    tooltipLines.push(`告警：${state.activeAlerts.map((a) => a.title).join('；')}`)
+    tooltipLines.push(
+      zh
+        ? `告警：${state.activeAlerts.map((a) => a.title).join('；')}`
+        : `Alerts: ${state.activeAlerts.map((a) => a.title).join('; ')}`
+    )
   }
 
   return {
@@ -204,6 +240,7 @@ function buildStatusBarPayload(state: MonitorStatePayload): {
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let currentSettings = normalizeSettings((await orca.settings.get()) as Record<string, unknown> | undefined)
+  const getLocale = (): ResolvedLocale => resolveLocale(currentSettings.language)
   const alertEngine = new AlertEngine()
 
   let activeAlerts: ActiveAlert[] = []
@@ -217,6 +254,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const effectiveTone: HealthTone =
       sched.mode === 'paused' || sched.mode === 'offline' || !sched.snapshot ? 'neutral' : healthTone
     return {
+      locale: getLocale(),
       mode: sched.mode,
       healthTone: effectiveTone,
       snapshot: sched.snapshot,
@@ -252,10 +290,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   const notifyAlerts = (alerts: ActiveAlert[]): void => {
+    const zh = getLocale() === 'zh-CN'
     for (const alert of alerts) {
       void orca.host
         .call('notifications.show', {
-          title: `F50 Pro：${alert.title}`,
+          title: zh ? `F50 Pro：${alert.title}` : `F50 Pro: ${alert.title}`,
           body: `${alert.detail} ${alert.advice}`
         })
         .catch((err) => {
@@ -266,8 +305,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   const handleSchedulerUpdate = (event: SchedulerUpdateEvent): void => {
     lastThrottledMessage = null
+    const locale = getLocale()
     if (event.reason === 'sample' && event.snapshot) {
-      const evaluation = alertEngine.evaluate(event.snapshot, currentSettings, event.snapshot.ts)
+      const evaluation = alertEngine.evaluate(event.snapshot, currentSettings, event.snapshot.ts, locale)
       activeAlerts = evaluation.activeAlerts
       primaryAlert = evaluation.primaryAlert
       healthTone = evaluation.healthTone
@@ -275,7 +315,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     } else if (event.reason === 'offline') {
       healthTone = 'neutral'
     } else if (event.reason === 'settings') {
-      const recomputed = alertEngine.recomputeForSettings(event.snapshot, currentSettings)
+      const recomputed = alertEngine.recomputeForSettings(event.snapshot, currentSettings, locale)
       activeAlerts = recomputed.activeAlerts
       primaryAlert = recomputed.primaryAlert
       healthTone = event.snapshot ? recomputed.healthTone : 'neutral'
@@ -304,10 +344,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
     orca.panels.handle('panel.refresh', async () => {
       const res = await scheduler.triggerManualRefresh()
+      const zh = getLocale() === 'zh-CN'
       lastThrottledMessage = res.throttled
         ? res.retryAfterSec > 0
-          ? `距离上次采集不足 10 秒，已沿用最新快照（约 ${res.retryAfterSec} 秒后可再次刷新）`
-          : '监控已暂停，请先恢复监控后再刷新'
+          ? zh
+            ? `距离上次采集不足 10 秒，已沿用最新快照（约 ${res.retryAfterSec} 秒后可再次刷新）`
+            : `Minimum 10s interval active. Retry in ${res.retryAfterSec}s.`
+          : zh
+            ? '监控已暂停，请先恢复监控后再刷新'
+            : 'Monitoring is paused. Resume first.'
         : null
       const state = buildStatePayload()
       if (res.throttled) {
@@ -325,17 +370,30 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       return buildStatePayload()
     }),
 
+    orca.panels.handle('panel.setLanguage', async (input) => {
+      const nextLang = readLanguage(input?.language)
+      currentSettings = { ...currentSettings, language: nextLang }
+      await orca.settings.set('language', nextLang).catch((err) => {
+        orca.log(`settings.set(language) failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
+      scheduler.updateSettings(currentSettings)
+      return buildStatePayload()
+    }),
+
     orca.commands.register('f50.showStatus', async () => {
+      const zh = getLocale() === 'zh-CN'
       const opened = await openMonitorPanel()
       if (opened) {
-        return '已打开 F50 Pro 监控面板'
+        return zh ? '已打开 F50 Pro 监控面板' : 'Opened F50 Pro Monitor panel'
       }
       const state = buildStatePayload()
       const summary = buildStatusBarPayload(state)
-      const body = `${summary.tooltip}\n提示：可在右侧边栏打开「F50 Pro 监控」查看趋势图`
+      const body = zh
+        ? `${summary.tooltip}\n提示：可在右侧边栏打开「F50 Pro 监控」查看趋势图`
+        : `${summary.tooltip}\nTip: Open the F50 Pro Monitor panel in the right sidebar for trends`
       await orca.host
         .call('notifications.show', {
-          title: `F50 Pro：${summary.text}`,
+          title: zh ? `F50 Pro：${summary.text}` : `F50 Pro: ${summary.text}`,
           body
         })
         .catch((err) => {
@@ -345,19 +403,31 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }),
 
     orca.commands.register('f50.refresh', async () => {
+      const zh = getLocale() === 'zh-CN'
       const res = await scheduler.triggerManualRefresh()
       if (res.throttled) {
         return res.retryAfterSec > 0
-          ? `已节流：请 ${res.retryAfterSec} 秒后再刷新（最小间隔 10 秒）`
-          : '监控当前已暂停'
+          ? zh
+            ? `已节流：请 ${res.retryAfterSec} 秒后再刷新（最小间隔 10 秒）`
+            : `Throttled: retry in ${res.retryAfterSec}s (10s minimum interval)`
+          : zh
+            ? '监控当前已暂停'
+            : 'Monitoring is currently paused'
       }
       const state = buildStatePayload()
-      return `刷新完成：${buildStatusBarPayload(state).text}`
+      return zh ? `刷新完成：${buildStatusBarPayload(state).text}` : `Refreshed: ${buildStatusBarPayload(state).text}`
     }),
 
     orca.commands.register('f50.togglePause', () => {
+      const zh = getLocale() === 'zh-CN'
       const mode = scheduler.togglePause()
-      return mode === 'paused' ? 'F50 Pro 监控已暂停' : 'F50 Pro 监控已恢复'
+      return mode === 'paused'
+        ? zh
+          ? 'F50 Pro 监控已暂停'
+          : 'F50 Pro monitoring paused'
+        : zh
+          ? 'F50 Pro 监控已恢复'
+          : 'F50 Pro monitoring resumed'
     })
   ]
 

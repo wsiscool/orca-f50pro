@@ -14,6 +14,11 @@ export interface SparklineChartProps {
   thresholdLabel: string
   strokeColor: string
   minSpan?: number
+  minLabel: string
+  nowLabel: string
+  maxLabel: string
+  thresholdPrefix: string
+  emptyText: string
 }
 
 const VIEW_W = 280
@@ -32,9 +37,9 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
       <div class="f50-trend-section">
         <div class="f50-chart-head">
           <span>{props.title}</span>
-          <span class="num">阈值 {props.thresholdLabel}</span>
+          <span class="num">{props.thresholdPrefix} {props.thresholdLabel}</span>
         </div>
-        <div class="f50-chart-empty">等待采集 ≥ 2 个样本后显示曲线</div>
+        <div class="f50-chart-empty">{props.emptyText}</div>
       </div>
     )
   }
@@ -77,9 +82,9 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
       <div class="f50-chart-head">
         <span>{props.title}</span>
         <div class="f50-chart-stats num">
-          <span>低 {minVal}{props.unit}</span>
-          <span>现 {latest}{props.unit}</span>
-          <span>高 {maxVal}{props.unit}</span>
+          <span>{props.minLabel} {minVal}{props.unit}</span>
+          <span>{props.nowLabel} {latest}{props.unit}</span>
+          <span>{props.maxLabel} {maxVal}{props.unit}</span>
         </div>
       </div>
       <svg
@@ -114,7 +119,7 @@ export function SparklineChart(props: SparklineChartProps): JSX.Element {
           font-size="9"
           font-family="var(--f50-font-mono)"
         >
-          阈值 {props.thresholdLabel}
+          {props.thresholdPrefix} {props.thresholdLabel}
         </text>
 
         <path d={areaPath} fill={`url(#${gradId})`} />
