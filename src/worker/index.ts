@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 import '../protocol.ts'
 import {
@@ -21,6 +24,57 @@ import {
 } from './scheduler.ts'
 
 const STATUS_BAR_ID = 'f50-status'
+const PLUGIN_KEY = 'wangshuo.f50-pro-monitor'
+const MONITOR_PANEL_ID = 'f50-monitor-panel'
+
+function resolveOrcaCliCandidates(): string[] {
+  const candidates: string[] = []
+  const envCli = process.env.ORCA_CLI_COMMAND?.trim()
+  if (envCli) candidates.push(envCli)
+
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA?.trim()
+    if (localAppData) {
+      const winCli = join(localAppData, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+      if (existsSync(winCli)) candidates.push(winCli)
+    }
+  } else if (process.platform === 'darwin') {
+    const macCli = '/Applications/Orca.app/Contents/Resources/bin/orca'
+    if (existsSync(macCli)) candidates.push(macCli)
+  }
+
+  candidates.push('orca')
+  return [...new Set(candidates)]
+}
+
+function runOrcaOpenPanel(cliPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(
+      cliPath,
+      ['plugin', 'open', PLUGIN_KEY, '--panel', MONITOR_PANEL_ID, '--json'],
+      { timeout: 5000, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolve(false)
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout) as { ok?: boolean }
+          resolve(parsed.ok === true)
+        } catch {
+          resolve(true)
+        }
+      }
+    )
+  })
+}
+
+async function openMonitorPanel(): Promise<boolean> {
+  for (const cliPath of resolveOrcaCliCandidates()) {
+    if (await runOrcaOpenPanel(cliPath)) return true
+  }
+  return false
+}
 
 let activeScheduler: MonitorScheduler | null = null
 let activeDisposers: Disposable[] = []
@@ -275,6 +329,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }),
 
     orca.commands.register('f50.showStatus', async () => {
+      const opened = await openMonitorPanel()
+      if (opened) {
+        return '已打开 F50 Pro 监控面板'
+      }
       const state = buildStatePayload()
       const summary = buildStatusBarPayload(state)
       const body = `${summary.tooltip}\n提示：可在右侧边栏打开「F50 Pro 监控」查看趋势图`

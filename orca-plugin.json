@@ -27,7 +27,7 @@
         "text": "F50",
         "icon": "activity",
         "tone": "neutral",
-        "tooltip": "中兴 F50 Pro (MU3353) 状态监控 — 点击查看摘要（趋势图见右侧「F50 Pro 监控」面板）",
+        "tooltip": "中兴 F50 Pro (MU3353) 状态监控 — 点击打开右侧「F50 Pro 监控」面板",
         "command": "f50.showStatus"
       }
     ],
