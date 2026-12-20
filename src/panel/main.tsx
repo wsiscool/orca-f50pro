@@ -143,6 +143,7 @@ function SignalBars({ count, level }: { count: number | null; level: 'ok' | 'war
 
 function App(): JSX.Element {
   const [state, setState] = useState<MonitorStatePayload | null>(null)
+  const [showBootstrapHint, setShowBootstrapHint] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [fallbackCopyText, setFallbackCopyText] = useState<string | null>(null)
@@ -170,6 +171,9 @@ function App(): JSX.Element {
   }
 
   useEffect(() => {
+    const bootstrapTimer = window.setTimeout(() => {
+      setShowBootstrapHint(true)
+    }, 120)
     void fetchState()
 
     const sub = orca.plugin.on('state.updated', (payload: MonitorStatePayload) => {
@@ -185,6 +189,7 @@ function App(): JSX.Element {
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
+      window.clearTimeout(bootstrapTimer)
       sub.dispose()
       document.removeEventListener('visibilitychange', onVisibilityChange)
       if (noticeTimerRef.current !== null) {
@@ -244,13 +249,15 @@ function App(): JSX.Element {
     }
   }
 
+  const isBootstrapping = state === null
   const snap = state?.snapshot ?? null
-  const mode = state?.mode ?? 'offline'
+  const mode = state?.mode ?? null
   const isOffline = mode === 'offline'
+  const isPaused = mode === 'paused'
   const showLiveMetrics = mode === 'online' && snap !== null
 
   const statusTone =
-    mode === 'paused'
+    isBootstrapping || isPaused
       ? ''
       : isOffline
         ? 'tone-danger'
@@ -258,8 +265,9 @@ function App(): JSX.Element {
           ? ''
           : `tone-${state?.healthTone ?? 'neutral'}`
 
-  const statusText =
-    mode === 'paused'
+  const statusText = isBootstrapping
+    ? ''
+    : isPaused
       ? '已暂停'
       : isOffline
         ? '已离线'
@@ -284,13 +292,13 @@ function App(): JSX.Element {
           <button
             class="f50-btn"
             type="button"
-            disabled={busy || mode === 'paused'}
+            disabled={busy || isBootstrapping || isPaused}
             onClick={handleRefresh}
           >
             刷新
           </button>
-          <button class="f50-btn" type="button" disabled={busy || !state} onClick={handleTogglePause}>
-            {mode === 'paused' ? '恢复' : '暂停'}
+          <button class="f50-btn" type="button" disabled={busy || isBootstrapping} onClick={handleTogglePause}>
+            {isPaused ? '恢复' : '暂停'}
           </button>
         </div>
       </header>
@@ -326,20 +334,27 @@ function App(): JSX.Element {
         </section>
       )}
 
-      {!showLiveMetrics ? (
+      {isBootstrapping ? (
+        showBootstrapHint ? (
+          <section class="f50-empty">
+            <div class="f50-empty-icon" aria-hidden="true">···</div>
+            <div class="f50-empty-title">正在同步状态…</div>
+          </section>
+        ) : null
+      ) : !showLiveMetrics ? (
         <section class={`f50-empty${isOffline ? ' is-offline' : ''}`}>
           <div class="f50-empty-icon" aria-hidden="true">
-            {mode === 'paused' ? '❚❚' : isOffline ? '✕' : '···'}
+            {isPaused ? '❚❚' : isOffline ? '✕' : '···'}
           </div>
           <div class="f50-empty-title">
-            {mode === 'paused'
+            {isPaused
               ? '监控已暂停'
               : isOffline
                 ? 'F50 Pro 已离线'
                 : '正在连接 F50 Pro…'}
           </div>
           <div class="f50-empty-desc">
-            {mode === 'paused'
+            {isPaused
               ? '后台轮询已暂停，可随时恢复。'
               : isOffline
                 ? '未连接到 F50 Pro 随身 Wi-Fi，连入后自动恢复。'
@@ -410,20 +425,22 @@ function App(): JSX.Element {
         </>
       )}
 
-      <footer class="f50-footer num">
-        <span>
-          {showLiveMetrics
-            ? `更新于 ${formatTime(state?.lastSuccessAt ?? null)} · ${state?.nextPollInSec ?? 20}s`
-            : mode === 'paused'
-              ? 'MU3353 · 已暂停'
-              : isOffline
-                ? `MU3353 · ${state?.settings.offlineBackoffSec ?? 90}s 探测`
-                : 'MU3353 · 连接中'}
-        </span>
-        <button class="f50-link-btn" type="button" disabled={!state} onClick={handleCopy}>
-          复制诊断
-        </button>
-      </footer>
+      {!isBootstrapping && (
+        <footer class="f50-footer num">
+          <span>
+            {showLiveMetrics
+              ? `更新于 ${formatTime(state?.lastSuccessAt ?? null)} · ${state?.nextPollInSec ?? 20}s`
+              : isPaused
+                ? 'MU3353 · 已暂停'
+                : isOffline
+                  ? `MU3353 · ${state?.settings.offlineBackoffSec ?? 90}s 探测`
+                  : 'MU3353 · 连接中'}
+          </span>
+          <button class="f50-link-btn" type="button" disabled={!state} onClick={handleCopy}>
+            复制诊断
+          </button>
+        </footer>
+      )}
     </div>
   )
 }
