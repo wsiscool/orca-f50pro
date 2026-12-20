@@ -6,8 +6,8 @@
 
 ## Requirements
 
-### Requirement: 弱信号与高温异常判定
-系统 SHALL 仅使用有效解析的信号强度（RSRP 或信号格数）与板载温度参与阈值比较，在连续多次采样超标后触发对应告警；对 `null`、空字符串或越界无效读数 MUST 跳过阈值比较：未激活告警时打断并重置连续计数，已激活告警则保持现状直至收到有效恢复读数。
+### Requirement: 弱信号异常判定
+系统 SHALL 仅使用有效解析的信号强度（RSRP 或信号格数）参与阈值比较，在连续多次采样超标后触发弱信号告警；对 `null`、空字符串或越界无效读数 MUST 跳过阈值比较：未激活告警时打断并重置连续计数，已激活告警则保持现状直至收到有效恢复读数。
 
 #### Scenario: 持续弱信号触发告警
 - **WHEN** 连续 `debounceCount` 次（默认 `3` 次）有效采样满足 RSRP `<= minRsrpDbm`（默认 `-105` dBm）或 `signalbar <= minSignalBar`（默认 `1`）
@@ -16,10 +16,6 @@
 #### Scenario: 瞬时信号波动或无效读数打断未触发计数
 - **WHEN** 弱信号连续 `2` 次后出现一次空字符串/越界无效读数，再出现 `1` 次弱信号
 - **THEN** 无效读数打断并重置尚未触发的连续计数，不触发弱信号告警；若告警此前已激活，无效读数不提前解除告警，须等待有效恢复读数后解除
-
-#### Scenario: 机身持续高温触发告警
-- **WHEN** 连续 `2` 次有效采样满足 `battery_temp >= maxTempC`（默认 `45°C`）
-- **THEN** 系统激活 `high-temp` 告警，提示机身温度偏高并注意散热或调整摆放位置
 
 ### Requirement: 蜂窝断网与疑似假在线断流判定
 系统 SHALL 先将 `ppp_status` 归一化为精确枚举（`connected` / `disconnected` / `connecting` / `unknown`），避免字符串子串匹配将 `disconnected` 误判为已连接，并结合外网探活结果触发高优先级告警。
@@ -37,10 +33,10 @@
 - **THEN** 系统不触发 `cellular-disconnected` 或 `false-online` 告警
 
 ### Requirement: 多告警优先级排序
-系统 SHALL 在多个异常同时存在时按确定性优先级排序展示主因：`cellular-disconnected` > `false-online` > `high-temp` > `weak-signal` > `fallback-4g`。
+系统 SHALL 在多个异常同时存在时按确定性优先级排序展示主因：`cellular-disconnected` > `false-online` > `weak-signal` > `fallback-4g`。
 
-#### Scenario: 高温与假在线并存时突出最高优先级主因
-- **WHEN** 设备同时处于 `false-online` 与 `high-temp` 活跃告警状态
+#### Scenario: 弱信号与假在线并存时突出最高优先级主因
+- **WHEN** 设备同时处于 `false-online` 与 `weak-signal` 活跃告警状态
 - **THEN** 状态栏以 `false-online` 作为主告警文案与 `danger` 色调展示，面板告警横幅按优先级依次列出全部活跃告警
 
 ### Requirement: 5G 回落 4G 温和感知
@@ -66,8 +62,8 @@
 - **THEN** 系统自动清除该项活跃告警，活跃告警列表为空并将状态栏色调恢复为正常等级
 
 #### Scenario: 多告警部分恢复后按剩余最高优先级重算
-- **WHEN** 设备同时存在 `cellular-disconnected` 与 `high-temp` 告警，随后蜂窝恢复连接但机身仍处于高温状态
-- **THEN** 系统仅清除 `cellular-disconnected` 告警，并重新计算剩余活跃告警优先级，将状态栏更新为 `high-temp` 主因与 `warning` 色调
+- **WHEN** 设备同时存在 `cellular-disconnected` 与 `weak-signal` 告警，随后蜂窝恢复连接但信号仍处于极弱状态
+- **THEN** 系统仅清除 `cellular-disconnected` 告警，并重新计算剩余活跃告警优先级，将状态栏更新为 `weak-signal` 主因与 `warning` 色调
 
 #### Scenario: 用户关闭桌面通知开关
 - **WHEN** 用户在插件设置中将 `notifyOnAlert` 设为 `false`

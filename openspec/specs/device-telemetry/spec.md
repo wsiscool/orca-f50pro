@@ -11,7 +11,7 @@
 
 #### Scenario: 成功采集 5G SA 实时状态
 - **WHEN** 宿主已连接 F50 Pro 热点且采集器触发一次轮询
-- **THEN** 系统在单次 HTTP 请求中获取 `model_name`、`wa_inner_version`、`network_provider`、`network_type`、`signalbar`、`Z5g_rsrp`、`lte_rsrp`、`battery_temp`、`ppp_status`、`simcard_roam`、`wifi_onoff_state`、`battery_charging`、`battery_pers`，并解析为结构化快照（5G 优先取 `Z5g_rsrp`，4G 回落取 `lte_rsrp`）
+- **THEN** 系统在单次 HTTP 请求中获取 `model_name`、`wa_inner_version`、`network_provider`、`network_type`、`signalbar`、`Z5g_rsrp`、`lte_rsrp`、`ppp_status`、`simcard_roam`、`wifi_onoff_state`、`battery_charging`、`battery_pers`，并解析为结构化快照（5G 优先取 `Z5g_rsrp`，4G 回落取 `lte_rsrp`；不依赖无电池机型上的假电池常量 `battery_temp`）
 
 #### Scenario: 宿主开启公司 VPN 或系统 HTTP 代理
 - **WHEN** 宿主系统环境变量或操作系统配置了 HTTP/HTTPS 代理，但本机路由可达 `192.168.0.1`

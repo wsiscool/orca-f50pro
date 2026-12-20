@@ -24,7 +24,7 @@ import {
 } from './scheduler.ts'
 
 const STATUS_BAR_ID = 'f50-status'
-const PLUGIN_KEY = 'wangshuo.f50-pro-monitor'
+const PLUGIN_KEY = 'wsiscool.f50-pro-monitor'
 const MONITOR_PANEL_ID = 'f50-monitor-panel'
 
 function resolveOrcaCliCandidates(): string[] {
